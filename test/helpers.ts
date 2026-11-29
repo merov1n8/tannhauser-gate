@@ -29,6 +29,7 @@ export function testConfig(
 		providers: {
 			ollama: { enabled: false, url: "", defaultModel: "" },
 			meshy: { enabled: false, command: "", args: [] },
+			elevenlabs: { enabled: false, baseUrl: "" },
 		},
 		...over,
 	};

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { ElevenLabsConfig } from "./providers/elevenlabs.ts";
 import type { MeshyConfig } from "./providers/meshy.ts";
 
 export interface Config {
@@ -15,6 +16,7 @@ export interface Config {
 	providers: {
 		ollama: { enabled: boolean; url: string; defaultModel: string };
 		meshy: MeshyConfig;
+		elevenlabs: ElevenLabsConfig;
 	};
 }
 
@@ -44,6 +46,7 @@ const defaults = (dir: string): Config => ({
 			command: "npx",
 			args: ["-y", "@meshy-ai/meshy-mcp-server@0.6.13"],
 		},
+		elevenlabs: { enabled: true, baseUrl: "https://api.elevenlabs.io" },
 	},
 });
 
@@ -60,6 +63,10 @@ export function loadConfig(dir = stateDir()): Config {
 		providers: {
 			ollama: { ...base.providers.ollama, ...user.providers?.ollama },
 			meshy: { ...base.providers.meshy, ...user.providers?.meshy },
+			elevenlabs: {
+				...base.providers.elevenlabs,
+				...user.providers?.elevenlabs,
+			},
 		},
 	};
 }

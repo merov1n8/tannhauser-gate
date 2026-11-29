@@ -8,6 +8,7 @@ import { openDb } from "./db.ts";
 import { Engine } from "./engine.ts";
 import { log, setLogSecrets } from "./log.ts";
 import { buildServer } from "./mcp.ts";
+import { elevenlabsAdapter } from "./providers/elevenlabs.ts";
 import { meshySpec } from "./providers/meshy.ts";
 import { ollamaAdapter } from "./providers/ollama.ts";
 import { proxyAdapter } from "./providers/proxy.ts";
@@ -27,10 +28,11 @@ export function adaptersFor(
 	secrets: SecretResolver,
 ): Adapter[] {
 	const list: Adapter[] = [];
-	const { ollama, meshy } = config.providers;
+	const { ollama, meshy, elevenlabs } = config.providers;
 	const roots = () => config.allowedRoots;
 	const secret = (name: string) => secrets.get(name);
 	if (ollama.enabled) list.push(ollamaAdapter(ollama));
+	if (elevenlabs.enabled) list.push(elevenlabsAdapter(elevenlabs, roots));
 	if (meshy.enabled)
 		list.push(proxyAdapter(meshySpec(meshy, config.stateDir), roots, secret));
 	return list;
