@@ -1,0 +1,265 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import type { JobRow, JobStatus } from "./db.ts";
+import { log } from "./log.ts";
+import type { Adapter, CallContext, ToolDef } from "./providers/types.ts";
+import { redact } from "./redact.ts";
+
+export class LimitError extends Error {}
+
+export interface Limits {
+	maxConcurrentJobs: number;
+	maxJobsPerHour: number;
+}
+
+interface Running {
+	abort: AbortController;
+	settled: Promise<void>;
+	adapterId: string;
+}
+
+export const isTerminal = (s: JobStatus) => s !== "working";
+
+const errorResult = (text: string): CallToolResult => ({
+	content: [{ type: "text", text }],
+	isError: true,
+});
+
+/**
+ * Owns every job: writes the row before the provider is contacted, runs the
+ * adapter call detached from the HTTP request, stores the (redacted) result.
+ */
+export class Engine {
+	private readonly running = new Map<string, Running>();
+	private readonly byTool = new Map<
+		string,
+		{ adapter: Adapter; def: ToolDef }
+	>();
+
+	private readonly db: DatabaseSync;
+	private readonly limits: Limits;
+	private readonly secret: (name: string) => string | undefined;
+	private readonly knownSecrets: () => string[];
+
+	constructor(
+		db: DatabaseSync,
+		adapters: Adapter[],
+		limits: Limits,
+		secret: (name: string) => string | undefined,
+		knownSecrets: () => string[],
+	) {
+		this.db = db;
+		this.limits = limits;
+		this.secret = secret;
+		this.knownSecrets = knownSecrets;
+		for (const adapter of adapters) {
+			for (const def of adapter.tools())
+				this.byTool.set(def.name, { adapter, def });
+		}
+	}
+
+	tools(): ToolDef[] {
+		return [...this.byTool.values()].map((t) => t.def);
+	}
+
+	tool(name: string): ToolDef | undefined {
+		return this.byTool.get(name)?.def;
+	}
+
+	/** Throws LimitError (or PathError from prepare) before anything is written or contacted. */
+	start(tool: string, rawArgs: Record<string, unknown>): JobRow {
+		const entry = this.byTool.get(tool);
+		if (!entry) throw new Error(`Unknown tool: ${tool}`);
+		const { adapter } = entry;
+		const args = adapter.prepare ? adapter.prepare(tool, rawArgs) : rawArgs;
+		this.checkLimits(adapter);
+
+		const id = randomBytes(16).toString("base64url");
+		const now = Date.now();
+		this.db
+			.prepare(
+				"INSERT INTO jobs (id, tool, input_json, status, created_at, updated_at) VALUES (?, ?, ?, 'working', ?, ?)",
+			)
+			.run(
+				id,
+				tool,
+				JSON.stringify(redact(args, this.knownSecrets())),
+				now,
+				now,
+			);
+
+		this.run(id, adapter, (ctx) => adapter.call(tool, args, ctx));
+		return this.get(id) as JobRow;
+	}
+
+	get(id: string): JobRow | undefined {
+		return this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as
+			| JobRow
+			| undefined;
+	}
+
+	list(limit = 50): JobRow[] {
+		return this.db
+			.prepare("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?")
+			.all(limit) as unknown as JobRow[];
+	}
+
+	/** Resolves when the job is terminal or `ms` elapsed, whichever comes first. */
+	async wait(id: string, ms: number): Promise<JobRow | undefined> {
+		const r = this.running.get(id);
+		if (r && ms > 0) {
+			let timer: NodeJS.Timeout | undefined;
+			await Promise.race([
+				r.settled,
+				new Promise<void>((res) => {
+					timer = setTimeout(res, ms);
+				}),
+			]);
+			clearTimeout(timer);
+		}
+		return this.get(id);
+	}
+
+	/** Cooperative: aborts the adapter call and marks the job cancelled. */
+	cancel(id: string): JobRow | undefined {
+		const job = this.get(id);
+		if (!job || isTerminal(job.status)) return job;
+		this.finish(
+			id,
+			"cancelled",
+			errorResult("Job was cancelled."),
+			"cancelled",
+		);
+		this.running.get(id)?.abort.abort();
+		return this.get(id);
+	}
+
+	result(job: JobRow): CallToolResult | undefined {
+		return job.result_json
+			? (JSON.parse(job.result_json) as CallToolResult)
+			: undefined;
+	}
+
+	/**
+	 * On daemon start: re-attach to every non-terminal job whose adapter can
+	 * resume; mark the rest failed with any provider ref kept in the row.
+	 */
+	recover(): void {
+		const rows = this.db
+			.prepare("SELECT * FROM jobs WHERE status = 'working'")
+			.all() as unknown as JobRow[];
+		for (const job of rows) {
+			const entry = this.byTool.get(job.tool);
+			const ref = job.provider_ref ? JSON.parse(job.provider_ref) : null;
+			const resume = entry?.adapter.resume?.bind(entry.adapter);
+			if (entry && resume && ref !== null) {
+				const { adapter } = entry;
+				log("info", `resuming job ${job.id} (${job.tool})`);
+				this.run(job.id, adapter, (ctx) => resume(job.tool, ref, ctx));
+			} else {
+				log("info", `job ${job.id} (${job.tool}) interrupted by restart`);
+				this.finish(
+					job.id,
+					"failed",
+					errorResult(
+						"Job was interrupted by a gateway restart and cannot be resumed.",
+					),
+					"interrupted",
+				);
+			}
+		}
+	}
+
+	audit(
+		tool: string,
+		args: unknown,
+		jobId: string | null,
+		outcome: string,
+	): void {
+		const hash = createHash("sha256")
+			.update(JSON.stringify(args ?? {}))
+			.digest("hex");
+		this.db
+			.prepare(
+				"INSERT INTO audit (at, tool, input_hash, job_id, outcome) VALUES (?, ?, ?, ?, ?)",
+			)
+			.run(Date.now(), tool, hash, jobId, outcome);
+	}
+
+	private checkLimits(adapter: Adapter): void {
+		if (this.running.size >= this.limits.maxConcurrentJobs) {
+			throw new LimitError(
+				`Concurrency limit reached (${this.limits.maxConcurrentJobs} jobs running). Retry later.`,
+			);
+		}
+		if (adapter.maxConcurrent !== undefined) {
+			const mine = [...this.running.values()].filter(
+				(r) => r.adapterId === adapter.id,
+			);
+			if (mine.length >= adapter.maxConcurrent) {
+				throw new LimitError(
+					`Concurrency limit reached for ${adapter.id} (${adapter.maxConcurrent} running). Retry later.`,
+				);
+			}
+		}
+		if (this.limits.maxJobsPerHour > 0) {
+			const { n } = this.db
+				.prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_at > ?")
+				.get(Date.now() - 3_600_000) as { n: number };
+			if (n >= this.limits.maxJobsPerHour) {
+				throw new LimitError(
+					`Hourly job limit reached (${this.limits.maxJobsPerHour} per hour). Retry later.`,
+				);
+			}
+		}
+	}
+
+	private run(
+		id: string,
+		adapter: Adapter,
+		work: (ctx: CallContext) => Promise<CallToolResult>,
+	): void {
+		const abort = new AbortController();
+		const ctx: CallContext = {
+			signal: abort.signal,
+			jobId: id,
+			secret: this.secret,
+			setProviderRef: (ref) => {
+				this.db
+					.prepare(
+						"UPDATE jobs SET provider_ref = ?, updated_at = ? WHERE id = ?",
+					)
+					.run(JSON.stringify(ref), Date.now(), id);
+			},
+		};
+		const settled = (async () => {
+			try {
+				const result = await work(ctx);
+				this.finish(id, result.isError ? "failed" : "completed", result, null);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				this.finish(id, "failed", errorResult(message), "error");
+			} finally {
+				this.running.delete(id);
+			}
+		})();
+		this.running.set(id, { abort, settled, adapterId: adapter.id });
+	}
+
+	/** First terminal write wins; later ones (e.g. after cancel) are ignored. */
+	private finish(
+		id: string,
+		status: JobStatus,
+		result: CallToolResult,
+		message: string | null,
+	): void {
+		const clean = redact(result, this.knownSecrets());
+		const changed = this.db
+			.prepare(
+				"UPDATE jobs SET status = ?, status_message = ?, result_json = ?, updated_at = ? WHERE id = ? AND status = 'working'",
+			)
+			.run(status, message, JSON.stringify(clean), Date.now(), id);
+		if (changed.changes > 0) log("info", `job ${id} ${status}`);
+	}
+}

@@ -1,0 +1,33 @@
+{
+	"name": "keygate",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Thin local MCP gateway that holds API keys and runs long generations as jobs.",
+	"engines": {
+		"node": ">=22.23.5 <23"
+	},
+	"packageManager": "pnpm@12.21.0",
+	"bin": {
+		"keygate": "./bin/keygate"
+	},
+	"scripts": {
+		"start": "node --disable-warning=ExperimentalWarning src/daemon.ts",
+		"cli": "node --disable-warning=ExperimentalWarning src/cli.ts",
+		"check": "tsc --noEmit && biome check .",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/client": "2.4.0",
+		"@modelcontextprotocol/ext-tasks": "0.2.3",
+		"@modelcontextprotocol/node": "2.1.2",
+		"@modelcontextprotocol/server": "2.4.0",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.9",
+		"@types/node": "22.20.7",
+		"typescript": "7.0.2",
+		"vitest": "5.1.2"
+	}
+}
