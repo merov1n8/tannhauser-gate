@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ElevenLabsConfig } from "./providers/elevenlabs.ts";
 import type { MeshyConfig } from "./providers/meshy.ts";
+import type { OpenAIReviewConfig } from "./providers/openai-review.ts";
 
 export interface Config {
 	stateDir: string;
@@ -17,6 +18,7 @@ export interface Config {
 		ollama: { enabled: boolean; url: string; defaultModel: string };
 		meshy: MeshyConfig;
 		elevenlabs: ElevenLabsConfig;
+		openaiReview: OpenAIReviewConfig;
 	};
 }
 
@@ -47,6 +49,14 @@ const defaults = (dir: string): Config => ({
 			args: ["-y", "@meshy-ai/meshy-mcp-server@0.6.13"],
 		},
 		elevenlabs: { enabled: true, baseUrl: "https://api.elevenlabs.io" },
+		openaiReview: {
+			enabled: true,
+			command: "codex",
+			args: [],
+			models: ["gpt-6.2-astra", "gpt-6.2-sol"],
+			apiKeySecret: null,
+			readPaths: [],
+		},
 	},
 });
 
@@ -66,6 +76,10 @@ export function loadConfig(dir = stateDir()): Config {
 			elevenlabs: {
 				...base.providers.elevenlabs,
 				...user.providers?.elevenlabs,
+			},
+			openaiReview: {
+				...base.providers.openaiReview,
+				...user.providers?.openaiReview,
 			},
 		},
 	};

@@ -12,11 +12,12 @@ never inline file bytes.
 
 ## Providers
 
-| Provider   | Kind                                                  | Tools                                                                                                                                             |
-| ---------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ElevenLabs | native (REST)                                         | `elevenlabs_text_to_speech`, `elevenlabs_text_to_sound_effects`, `elevenlabs_compose_music`, `elevenlabs_search_voices`, `elevenlabs_list_models` |
-| Meshy      | proxy (official `@meshy-ai/meshy-mcp-server`, pinned) | generation, post-processing, task status and download tools (`meshy_*`)                                                                           |
-| Ollama     | native, local, keyless                                | `ollama_generate`                                                                                                                                 |
+| Provider    | Kind                                                  | Tools                                                                                                                                             |
+| ----------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ElevenLabs  | native (REST)                                         | `elevenlabs_text_to_speech`, `elevenlabs_text_to_sound_effects`, `elevenlabs_compose_music`, `elevenlabs_search_voices`, `elevenlabs_list_models` |
+| Meshy       | proxy (official `@meshy-ai/meshy-mcp-server`, pinned) | generation, post-processing, task status and download tools (`meshy_*`)                                                                           |
+| Ollama      | native, local, keyless                                | `ollama_generate`                                                                                                                                 |
+| Code review | native, drives the `codex` CLI                        | `openai_review`                                                                                                                                   |
 
 Every gateway also serves `job_status` and `job_cancel`.
 
@@ -24,8 +25,17 @@ Every gateway also serves `job_status` and `job_cancel`.
 - **Proxy** adapters spawn the provider's own stdio MCP server with the key in
   its environment, expose an allow-listed subset of its tools, and forward calls.
 
-Planned: a code-review adapter that drives the `codex` CLI in a read-only
-sandbox, and a generic adapter for a local TTS HTTP endpoint.
+`openai_review` runs `codex exec review` (uncommitted changes or against a base
+branch) under a codex permission profile that can read the repository and the
+macOS platform minimum but no other user files: not the gateway's state, not
+`~/.codex`, not `/tmp`. codex's built-in `read-only` sandbox is not used,
+because it only blocks writes. Tools beyond the shell (connected-account apps,
+plugins, browser and computer use, sub-agents, hooks) are disabled for the
+review, and the user's codex config and exec rules are not loaded. Models are
+tried in order. On a quota or rate-limit failure the next model is tried once.
+Reviews always run as a task or job.
+
+Planned: a generic adapter for a local TTS HTTP endpoint.
 
 ## How long calls work
 

@@ -22,6 +22,8 @@ export interface ToolDef {
 	pollIntervalMs: number;
 	/** How long a finished job's result stays retrievable; null = unlimited. */
 	ttlMs: number | null;
+	/** Overrides the gateway threshold; 0 = always a task/job. */
+	promoteAfterMs?: number;
 }
 
 export interface Adapter {

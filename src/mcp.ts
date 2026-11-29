@@ -6,7 +6,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { JobRow } from "./db.ts";
-import { type Engine, isTerminal, LimitError } from "./engine.ts";
+import { type Engine, InputError, isTerminal, LimitError } from "./engine.ts";
 import { PathError } from "./paths.ts";
 
 export type CallOutcome =
@@ -52,7 +52,11 @@ export function pendingPayload(engine: Engine, job: JobRow): CallToolResult {
 }
 
 function rejection(err: unknown): CallToolResult {
-	if (err instanceof LimitError || err instanceof PathError)
+	if (
+		err instanceof LimitError ||
+		err instanceof PathError ||
+		err instanceof InputError
+	)
 		return text(err.message, true);
 	throw err;
 }
@@ -98,7 +102,7 @@ export function buildServer({
 						engine,
 						def.name,
 						args,
-						promoteAfterMs,
+						def.promoteAfterMs ?? promoteAfterMs,
 					);
 					engine.audit(
 						def.name,

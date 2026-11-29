@@ -7,6 +7,8 @@ import type { Adapter, CallContext, ToolDef } from "./providers/types.ts";
 import { redact } from "./redact.ts";
 
 export class LimitError extends Error {}
+/** Invalid tool input caught before the job is written. */
+export class InputError extends Error {}
 
 export interface Limits {
 	maxConcurrentJobs: number;
@@ -32,6 +34,7 @@ const errorResult = (text: string): CallToolResult => ({
  */
 export class Engine {
 	private readonly running = new Map<string, Running>();
+	private closing = false;
 	private readonly byTool = new Map<
 		string,
 		{ adapter: Adapter; def: ToolDef }
@@ -248,12 +251,35 @@ export class Engine {
 	}
 
 	/** First terminal write wins; later ones (e.g. after cancel) are ignored. */
+	/**
+	 * Daemon shutdown, after adapters were stopped: abort in-flight calls and
+	 * wait up to `graceMs` for them to settle. Successful results that land now
+	 * are still stored; failures caused by the shutdown are not, so those rows
+	 * stay 'working' and the next start resumes or marks them interrupted.
+	 */
+	async close(graceMs = 5000): Promise<void> {
+		this.closing = true;
+		const settled = [...this.running.values()].map((r) => {
+			r.abort.abort();
+			return r.settled;
+		});
+		let timer: NodeJS.Timeout | undefined;
+		await Promise.race([
+			Promise.allSettled(settled),
+			new Promise<void>((res) => {
+				timer = setTimeout(res, graceMs);
+			}),
+		]);
+		clearTimeout(timer);
+	}
+
 	private finish(
 		id: string,
 		status: JobStatus,
 		result: CallToolResult,
 		message: string | null,
 	): void {
+		if (this.closing && status !== "completed") return;
 		const clean = redact(result, this.knownSecrets());
 		const changed = this.db
 			.prepare(

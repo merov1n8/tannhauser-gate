@@ -30,6 +30,14 @@ export function testConfig(
 			ollama: { enabled: false, url: "", defaultModel: "" },
 			meshy: { enabled: false, command: "", args: [] },
 			elevenlabs: { enabled: false, baseUrl: "" },
+			openaiReview: {
+				enabled: false,
+				command: "",
+				args: [],
+				models: [],
+				apiKeySecret: null,
+				readPaths: [],
+			},
 		},
 		...over,
 	};
