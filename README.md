@@ -35,7 +35,9 @@ review, and the user's codex config and exec rules are not loaded. Models are
 tried in order. On a quota or rate-limit failure the next model is tried once.
 Reviews always run as a task or job.
 
-Planned: a generic adapter for a local TTS HTTP endpoint.
+A generic `local_tts_speak` adapter for a TTS server on localhost is included,
+disabled by default (`providers.localTts`: `enabled`, `url` (loopback only),
+`ext`, `extraBody`).
 
 ## How long calls work
 
@@ -103,12 +105,50 @@ Other keys: `port` (default 7411), `promoteAfterMs` (10000),
 `maxConcurrentJobs` (4), `maxJobsPerHour` (60, 0 disables), and `enabled` per
 provider.
 
-Start the daemon and add it to Claude Code:
+Run it in the foreground with `pnpm start`, or install it as a LaunchAgent
+(KeepAlive, logs in `<stateDir>/logs/`):
 
 ```sh
-pnpm start
+./bin/keygate install --no-update   # daemon only; see Self-update for the updater
+./bin/keygate doctor                # config, keys, providers, daemon, launchd
+```
+
+Then add it to Claude Code:
+
+```sh
 claude mcp add --transport http keygate http://127.0.0.1:7411/mcp \
   --header "Authorization: Bearer <token>"
+```
+
+## Self-update
+
+For a headless machine, `keygate install` also adds an hourly LaunchAgent that
+runs `keygate update`:
+
+1. It runs only on a clean `main` checkout, and only for a fast-forward to
+   `origin/main`.
+2. **Every** new commit must carry an SSH signature from a key listed in
+   `<stateDir>/allowed_signers`. That file lives outside the repository, so a
+   commit cannot add its own signer.
+3. It waits until no job is running.
+4. It runs `pnpm install --frozen-lockfile`, `pnpm check` and `pnpm test`,
+   then restarts the daemon and waits for it to answer.
+5. On any failure it resets to the previous commit, reinstalls, restarts, and
+   never retries that commit.
+
+Set up signing on the machine you commit from:
+
+```sh
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/id_ed25519.pub
+git config commit.gpgsign true
+```
+
+On the gateway machine, list the public key that may sign:
+
+```sh
+echo "you@example.com namespaces=\"git\" $(cat id_ed25519.pub)" \
+  > ~/Library/Application\ Support/keygate/allowed_signers
 ```
 
 ## CLI
@@ -120,6 +160,11 @@ keygate secret list
 keygate token rotate
 keygate jobs list
 keygate jobs show <id>
+keygate doctor
+keygate install [--no-update]
+keygate uninstall
+keygate restart
+keygate update
 ```
 
 ## Development

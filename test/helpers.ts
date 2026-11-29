@@ -38,6 +38,7 @@ export function testConfig(
 				apiKeySecret: null,
 				readPaths: [],
 			},
+			localTts: { enabled: false, url: "", ext: "wav", extraBody: {} },
 		},
 		...over,
 	};

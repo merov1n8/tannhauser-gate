@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ElevenLabsConfig } from "./providers/elevenlabs.ts";
+import type { LocalTtsConfig } from "./providers/local-tts.ts";
 import type { MeshyConfig } from "./providers/meshy.ts";
 import type { OpenAIReviewConfig } from "./providers/openai-review.ts";
 
@@ -19,6 +20,7 @@ export interface Config {
 		meshy: MeshyConfig;
 		elevenlabs: ElevenLabsConfig;
 		openaiReview: OpenAIReviewConfig;
+		localTts: LocalTtsConfig;
 	};
 }
 
@@ -57,6 +59,13 @@ const defaults = (dir: string): Config => ({
 			apiKeySecret: null,
 			readPaths: [],
 		},
+		// Off until a local TTS server is set up; see README.
+		localTts: {
+			enabled: false,
+			url: "http://127.0.0.1:8880/tts",
+			ext: "wav",
+			extraBody: {},
+		},
 	},
 });
 
@@ -80,6 +89,10 @@ export function loadConfig(dir = stateDir()): Config {
 			openaiReview: {
 				...base.providers.openaiReview,
 				...user.providers?.openaiReview,
+			},
+			localTts: {
+				...base.providers.localTts,
+				...user.providers?.localTts,
 			},
 		},
 	};

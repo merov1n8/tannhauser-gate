@@ -2,7 +2,19 @@ import { mkdirSync } from "node:fs";
 import { rotateToken } from "./auth.ts";
 import { loadConfig } from "./config.ts";
 import { type JobRow, openDb } from "./db.ts";
+import { doctor } from "./doctor.ts";
+import {
+	DAEMON_LABEL,
+	daemonPlist,
+	install,
+	repoDir,
+	restart,
+	UPDATE_LABEL,
+	uninstall,
+	updatePlist,
+} from "./launchd.ts";
 import { describeSecrets, removeSecret, setSecret } from "./secrets.ts";
+import { update, waitHealthy } from "./update.ts";
 
 const usage = `usage:
   keygate secret set|rotate <name>   (value read from stdin)
@@ -10,7 +22,12 @@ const usage = `usage:
   keygate secret list
   keygate token rotate               (prints the new token once)
   keygate jobs list
-  keygate jobs show <id>`;
+  keygate jobs show <id>
+  keygate doctor                     (config, keys, providers, daemon, launchd)
+  keygate install [--no-update]      (LaunchAgents for the daemon and the hourly updater)
+  keygate uninstall
+  keygate restart
+  keygate update                     (one self-update run; normally run by launchd)`;
 
 async function readStdin(): Promise<string> {
 	if (process.stdin.isTTY) process.stderr.write("Enter value, then Ctrl-D: ");
@@ -85,6 +102,62 @@ async function main(argv: string[]): Promise<void> {
 			);
 			return;
 		}
+	}
+	if (group === "doctor") {
+		const checks = await doctor(config);
+		const mark = { ok: "ok  ", warn: "warn", fail: "FAIL" } as const;
+		for (const c of checks)
+			console.log(`${mark[c.level]}  ${c.name.padEnd(18)} ${c.detail}`);
+		if (checks.some((c) => c.level === "fail")) process.exit(1);
+		return;
+	}
+	if (group === "install") {
+		console.log(
+			`daemon:  ${install(DAEMON_LABEL, daemonPlist(config.stateDir), config.stateDir)}`,
+		);
+		if (cmd !== "--no-update") {
+			console.log(
+				`updater: ${install(UPDATE_LABEL, updatePlist(config.stateDir), config.stateDir)}`,
+			);
+			console.log(
+				"The updater installs only commits signed by a key in <stateDir>/allowed_signers.",
+			);
+		}
+		return;
+	}
+	if (group === "uninstall") {
+		for (const label of [UPDATE_LABEL, DAEMON_LABEL])
+			console.log(
+				`${label}: ${uninstall(label) ? "removed" : "not installed"}`,
+			);
+		return;
+	}
+	if (group === "restart") {
+		restart(DAEMON_LABEL);
+		console.log(
+			(await waitHealthy(config.port, 30_000))
+				? "daemon is up"
+				: "daemon did not come up; see logs/daemon.log",
+		);
+		return;
+	}
+	if (group === "update") {
+		const outcome = await update({
+			repo: repoDir(),
+			stateDir: config.stateDir,
+			db: openDb(config.stateDir),
+			install: ["pnpm", "install", "--frozen-lockfile"],
+			checks: [
+				["pnpm", "check"],
+				["pnpm", "test"],
+			],
+			restart: () => restart(DAEMON_LABEL),
+			healthy: () => waitHealthy(config.port),
+			log: (line) => console.log(`${new Date().toISOString()} ${line}`),
+		});
+		console.log(`${new Date().toISOString()} ${outcome}`);
+		if (outcome === "rolled-back" || outcome === "refused") process.exit(1);
+		return;
 	}
 	fail(usage);
 }

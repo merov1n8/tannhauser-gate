@@ -9,6 +9,7 @@ import { Engine } from "./engine.ts";
 import { log, setLogSecrets } from "./log.ts";
 import { buildServer } from "./mcp.ts";
 import { elevenlabsAdapter } from "./providers/elevenlabs.ts";
+import { localTtsAdapter } from "./providers/local-tts.ts";
 import { meshySpec } from "./providers/meshy.ts";
 import { ollamaAdapter } from "./providers/ollama.ts";
 import { openaiReviewAdapter } from "./providers/openai-review.ts";
@@ -29,13 +30,15 @@ export function adaptersFor(
 	secrets: SecretResolver,
 ): Adapter[] {
 	const list: Adapter[] = [];
-	const { ollama, meshy, elevenlabs, openaiReview } = config.providers;
+	const { ollama, meshy, elevenlabs, openaiReview, localTts } =
+		config.providers;
 	const roots = () => config.allowedRoots;
 	const secret = (name: string) => secrets.get(name);
 	if (ollama.enabled) list.push(ollamaAdapter(ollama));
 	if (elevenlabs.enabled) list.push(elevenlabsAdapter(elevenlabs, roots));
 	if (openaiReview.enabled)
 		list.push(openaiReviewAdapter(openaiReview, config.stateDir, roots));
+	if (localTts.enabled) list.push(localTtsAdapter(localTts, roots));
 	if (meshy.enabled)
 		list.push(proxyAdapter(meshySpec(meshy, config.stateDir), roots, secret));
 	return list;
