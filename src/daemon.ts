@@ -7,6 +7,7 @@ import { checkRequest, loadTokenHash } from "./auth.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { openDb } from "./db.ts";
 import { Engine } from "./engine.ts";
+import { buildInstructions } from "./instructions.ts";
 import { repoDir } from "./launchd.ts";
 import { log, setLogSecrets } from "./log.ts";
 import { buildServer } from "./mcp.ts";
@@ -24,6 +25,7 @@ import { renderAdapter } from "./providers/render.ts";
 import type { Adapter } from "./providers/types.ts";
 import { youtubeAdapter } from "./providers/youtube.ts";
 import { SecretResolver } from "./secrets.ts";
+import { loadSkillCatalog } from "./skills.ts";
 import { JobTaskStore, TasksExtension } from "./tasks.ts";
 import { startUi } from "./ui/server.ts";
 
@@ -110,8 +112,21 @@ export async function startDaemon(
 	engine.recover();
 
 	const tasks = new TasksExtension(new JobTaskStore(engine));
+	const toolNames = engine.tools().map((t) => t.name);
+	const skills = await loadSkillCatalog(repoDir(), toolNames);
+	const instructions = buildInstructions(
+		toolNames,
+		config.allowedRoots,
+		skills?.names ?? [],
+	);
 	const handler = createMcpHandler(() =>
-		buildServer({ engine, promoteAfterMs: config.promoteAfterMs, tasks }),
+		buildServer({
+			engine,
+			promoteAfterMs: config.promoteAfterMs,
+			tasks,
+			instructions,
+			skills: skills?.catalog,
+		}),
 	);
 	const node = toNodeHandler(handler);
 

@@ -81,6 +81,10 @@ export interface ServerOptions {
 	engine: Engine;
 	promoteAfterMs: number;
 	tasks?: TasksModule;
+	/** Session-start map of the gateway (MCP server instructions). */
+	instructions?: string;
+	/** Skills over MCP, attached to every per-request server. */
+	skills?: { attach(server: McpServer): void };
 }
 
 /** A fresh server per HTTP exchange (2026-07-28 HTTP is stateless). */
@@ -88,9 +92,15 @@ export function buildServer({
 	engine,
 	promoteAfterMs,
 	tasks,
+	instructions,
+	skills,
 }: ServerOptions): McpServer {
-	const server = new McpServer({ name: "keygate", version: "0.1.0" });
+	const server = new McpServer(
+		{ name: "keygate", version: "0.1.0" },
+		instructions ? { instructions } : {},
+	);
 	tasks?.attach(server);
+	skills?.attach(server);
 
 	for (const def of engine.tools()) {
 		server.registerTool(

@@ -133,6 +133,20 @@ Content-Security-Policy. Audio is written to `ui.outputDir` (default
 `<first allowed root>/keygate-ui`), and only files under the allowed roots are
 served.
 
+## Instructions and skills for the agent
+
+- **Server instructions** (sent with `server/discover`, loaded by Claude Code at
+  every session start, about 2,300 characters): a map of which tool to use for
+  which job and the common rules, built from the tools that are enabled. Tool
+  schemas stay deferred until needed, so the agent fetches the right tool
+  directly instead of exploring.
+- **Skills over MCP** (`io.modelcontextprotocol/skills`): step-by-step workflows
+  in `skills/<name>/SKILL.md`, offered as `keygate:<name>` and loaded only when
+  needed: `local-audio`, `video-render`, `elevenlabs`, `fal`, `meshy`. A skill is
+  offered only if its provider is enabled. Claude Code supports MCP skills from
+  v2.1.331 (beta, interactive sessions; not in `claude -p`), so the essentials
+  are also in the server instructions.
+
 ## How long calls work
 
 Every tool call writes a job row to SQLite before the provider is contacted.
