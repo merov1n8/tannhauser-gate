@@ -182,6 +182,28 @@ export async function doctor(config: Config): Promise<Check[]> {
 	}
 
 	if (p.fal.enabled) needSecret("fal", "fal");
+	if (p.googleReports.enabled) {
+		const { readProjects } = await import("./projects.ts");
+		const n = Object.keys(readProjects(stateDir)).length;
+		add(
+			secrets.get("google_service_account") ? "ok" : "warn",
+			"google (GA4, GSC)",
+			secrets.get("google_service_account")
+				? "service account set"
+				: "google_service_account not set",
+		);
+		const oauth = [
+			"google_client_id",
+			"google_client_secret",
+			"google_refresh_token",
+		].every((k) => secrets.get(k));
+		add(
+			oauth ? "ok" : "warn",
+			"google (AdMob, Ads)",
+			oauth ? "authorized" : "not authorized (keygate google auth)",
+		);
+		add("ok", "report projects", `${n} configured`);
+	}
 	if (p.youtube.enabled) {
 		const ok = [
 			"youtube_client_id",

@@ -79,6 +79,25 @@ disclosure (`contains_synthetic_media`) is a required argument. Authorize once:
 ./bin/keygate youtube auth                       # opens a 127.0.0.1 callback; stores the refresh token
 ```
 
+### Google reports
+
+Read-only reports per named project. A project lists the properties it may
+read; a tool call names the project and can query nothing else.
+
+```sh
+./bin/keygate project set mysite --ga4 123456789 --gsc sc-domain:example.com \
+  --admob pub-1234567890123456 --ads 123-456-7890 --ads-login 111-222-3333
+./bin/keygate secret set google_service_account   # key JSON; add its email to GA4 (Viewer) and Search Console
+./bin/keygate secret set google_client_id         # OAuth client (Desktop app) for AdMob and Google Ads
+./bin/keygate secret set google_client_secret
+./bin/keygate google auth                          # scopes: admob.report, adwords
+```
+
+Google Ads uses API v26 without a developer token (sunset 2026-09-09); reading
+production accounts needs the Cloud project's Explorer access level or higher.
+Only GAQL `SELECT` queries are accepted. Publish the OAuth consent screen to
+"In production": refresh tokens of apps in "Testing" expire after 7 days.
+
 A generic `local_tts_speak` adapter for any TTS server on localhost is also
 included, disabled by default (`providers.localTts`).
 
@@ -207,7 +226,11 @@ keygate jobs list
 keygate jobs show <id>
 keygate voice add <name> --file <audio> --lang <en|hu> --text "<transcript>"
 keygate voice list | rm <name>
+keygate voice set <name> [--speed 1.05] [--temperature 0.8]
 keygate youtube auth
+keygate google auth
+keygate project set <name> [--ga4 ..] [--gsc ..] [--admob ..] [--ads ..] [--ads-login ..]
+keygate project list | rm <name>
 keygate doctor
 keygate install [--no-update]
 keygate uninstall

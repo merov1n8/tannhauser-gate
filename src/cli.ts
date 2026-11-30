@@ -15,7 +15,7 @@ import {
 } from "./launchd.ts";
 import { describeSecrets, removeSecret, setSecret } from "./secrets.ts";
 import { update, waitHealthy } from "./update.ts";
-import { addVoice, listVoices, removeVoice } from "./voices.ts";
+import { addVoice, listVoices, removeVoice, updateVoice } from "./voices.ts";
 
 const usage = `usage:
   keygate secret set|rotate <name>   (value read from stdin)
@@ -25,9 +25,13 @@ const usage = `usage:
   keygate jobs list
   keygate jobs show <id>
   keygate voice add <name> --file <audio> --lang <en|hu|..> --text "<exact transcript>" [--note "..."]
+  keygate voice set <name> [--speed 1.05] [--temperature 0.8] [--note ".."]
   keygate voice list
   keygate voice rm <name>
   keygate youtube auth               (one-time OAuth; needs youtube_client_id and youtube_client_secret)
+  keygate google auth                (one-time OAuth for AdMob and Google Ads reports; needs google_client_id/secret)
+  keygate project set <name> [--ga4 <id>] [--gsc <sc-domain:..|https://../>] [--admob <pub-..>] [--ads <cid>] [--ads-login <cid>] [--note ".."]
+  keygate project list | rm <name>
   keygate doctor                     (config, keys, providers, daemon, launchd)
   keygate install [--no-update]      (LaunchAgents for the daemon and the hourly updater)
   keygate uninstall
@@ -131,10 +135,25 @@ async function main(argv: string[]): Promise<void> {
 			);
 			return;
 		}
+		if (cmd === "set" && arg) {
+			const num = (f: string) =>
+				flag(f) !== undefined ? Number(flag(f)) : undefined;
+			const v = updateVoice(config.stateDir, arg, {
+				...(num("speed") !== undefined ? { speed: num("speed") } : {}),
+				...(num("temperature") !== undefined
+					? { temperature: num("temperature") }
+					: {}),
+				...(flag("note") ? { note: flag("note") } : {}),
+			});
+			console.log(
+				`${v.name}: speed ${v.speed ?? 1}, temperature ${v.temperature ?? "engine default"}`,
+			);
+			return;
+		}
 		if (cmd === "list") {
 			for (const v of listVoices(config.stateDir))
 				console.log(
-					`${v.name.padEnd(20)} ${v.lang.padEnd(4)} ${v.addedAt}${v.note ? `  ${v.note}` : ""}`,
+					`${v.name.padEnd(20)} ${v.lang.padEnd(4)} speed ${String(v.speed ?? 1).padEnd(5)} ${v.note ?? ""}`,
 				);
 			return;
 		}
@@ -147,21 +166,86 @@ async function main(argv: string[]): Promise<void> {
 			return;
 		}
 	}
-	if (group === "youtube" && cmd === "auth") {
+	// One-time OAuth logins. youtube: uploads. google: AdMob and Google Ads reports.
+	if ((group === "youtube" || group === "google") && cmd === "auth") {
 		const { getSecretValue } = await import("./secrets.ts");
-		const id = getSecretValue(config.stateDir, "youtube_client_id");
-		const secret = getSecretValue(config.stateDir, "youtube_client_secret");
+		const { authorize } = await import("./google-auth.ts");
+		const prefix = group === "youtube" ? "youtube" : "google";
+		const id = getSecretValue(config.stateDir, `${prefix}_client_id`);
+		const secret = getSecretValue(config.stateDir, `${prefix}_client_secret`);
 		if (!id || !secret)
 			fail(
-				"Set youtube_client_id and youtube_client_secret first (keygate secret set <name>).",
+				`Set ${prefix}_client_id and ${prefix}_client_secret first (keygate secret set <name>).`,
 			);
-		const { authorize } = await import("./providers/youtube.ts");
-		const refresh = await authorize(config.providers.youtube, id, secret, (s) =>
-			console.log(s),
+		const { YOUTUBE_SCOPE } = await import("./providers/youtube.ts");
+		const { REPORT_OAUTH_SCOPES } = await import(
+			"./providers/google-reports.ts"
 		);
-		setSecret(config.stateDir, "youtube_refresh_token", refresh);
-		console.log("youtube_refresh_token: stored");
+		const yt = config.providers.youtube;
+		const refresh = await authorize(
+			group === "youtube"
+				? {
+						clientId: id,
+						clientSecret: secret,
+						scopes: [YOUTUBE_SCOPE],
+						authUrl: yt.authUrl,
+						tokenUrl: yt.tokenUrl,
+					}
+				: { clientId: id, clientSecret: secret, scopes: REPORT_OAUTH_SCOPES },
+			(s) => console.log(s),
+		);
+		setSecret(config.stateDir, `${prefix}_refresh_token`, refresh);
+		console.log(`${prefix}_refresh_token: stored`);
 		return;
+	}
+	if (group === "project") {
+		const { readProjects, removeProject, setProject } = await import(
+			"./projects.ts"
+		);
+		const flag = (f: string) => {
+			const i = argv.indexOf(`--${f}`);
+			return i >= 0 ? argv[i + 1] : undefined;
+		};
+		if (cmd === "set" && arg) {
+			const prev = readProjects(config.stateDir)[arg] ?? {};
+			const ads = flag("ads") ?? prev.ads?.customerId;
+			setProject(config.stateDir, arg, {
+				...prev,
+				...(flag("ga4") ? { ga4: flag("ga4") } : {}),
+				...(flag("gsc") ? { searchConsole: flag("gsc") } : {}),
+				...(flag("admob") ? { admob: flag("admob") } : {}),
+				...(ads
+					? {
+							ads: {
+								customerId: ads.replace(/-/g, ""),
+								...((flag("ads-login") ?? prev.ads?.loginCustomerId)
+									? {
+											loginCustomerId: (
+												flag("ads-login") ?? prev.ads?.loginCustomerId
+											)?.replace(/-/g, ""),
+										}
+									: {}),
+							},
+						}
+					: {}),
+				...(flag("note") ? { note: flag("note") } : {}),
+			});
+			console.log(`${arg}: saved`);
+			return;
+		}
+		if (cmd === "list") {
+			for (const [name, p] of Object.entries(readProjects(config.stateDir)))
+				console.log(`${name.padEnd(20)} ${JSON.stringify(p)}`);
+			return;
+		}
+		if (cmd === "rm" && arg) {
+			console.log(
+				removeProject(config.stateDir, arg)
+					? `${arg}: removed`
+					: `${arg}: not found`,
+			);
+			return;
+		}
 	}
 	if (group === "doctor") {
 		const checks = await doctor(config);

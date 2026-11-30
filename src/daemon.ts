@@ -11,6 +11,7 @@ import { log, setLogSecrets } from "./log.ts";
 import { buildServer } from "./mcp.ts";
 import { elevenlabsAdapter } from "./providers/elevenlabs.ts";
 import { falAdapter } from "./providers/fal.ts";
+import { googleReportsAdapter } from "./providers/google-reports.ts";
 import { localAudioAdapter, voicesAdapter } from "./providers/local-audio.ts";
 import { localTtsAdapter } from "./providers/local-tts.ts";
 import { meshySpec } from "./providers/meshy.ts";
@@ -63,6 +64,8 @@ export function adaptersFor(
 	if (p.openaiImage.enabled)
 		list.push(openaiImageAdapter(p.openaiImage, roots));
 	if (p.youtube.enabled) list.push(youtubeAdapter(p.youtube, roots));
+	if (p.googleReports.enabled)
+		list.push(googleReportsAdapter(p.googleReports, config.stateDir));
 	if (meshy.enabled)
 		list.push(proxyAdapter(meshySpec(meshy, config.stateDir), roots, secret));
 	return list;

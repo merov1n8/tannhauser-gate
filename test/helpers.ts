@@ -43,6 +43,15 @@ export function testConfig(
 			render: { enabled: false },
 			fal: { enabled: false, queueUrl: "", restUrl: "", schemaUrl: "" },
 			openaiImage: { enabled: false, command: "", model: "" },
+			googleReports: {
+				enabled: false,
+				ga4Url: "",
+				searchConsoleUrl: "",
+				urlInspectionUrl: "",
+				admobUrl: "",
+				adsUrl: "",
+				tokenUrl: "",
+			},
 			youtube: {
 				enabled: false,
 				allowPublic: false,

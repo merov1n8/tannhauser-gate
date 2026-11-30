@@ -29,6 +29,10 @@ export interface Voice {
 	sha256: string;
 	addedAt: string;
 	note?: string;
+	/** Default tempo for this voice (1 = as generated; 1.05 = 5% faster, pitch kept). */
+	speed?: number;
+	/** Default sampling temperature for this voice (engine default when unset). */
+	temperature?: number;
 }
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -91,6 +95,31 @@ export function listVoices(stateDir: string): Voice[] {
 	return readdirSync(root)
 		.map((n) => getVoice(stateDir, n))
 		.filter((v): v is Voice => v !== undefined);
+}
+
+/** Updates a voice's defaults (tempo, temperature, note) without touching the reference. */
+export function updateVoice(
+	stateDir: string,
+	name: string,
+	patch: { speed?: number; temperature?: number; note?: string },
+): Voice {
+	const v = getVoice(stateDir, name);
+	if (!v) throw new Error(`Unknown voice: ${name}`);
+	if (patch.speed !== undefined && !(patch.speed >= 0.7 && patch.speed <= 1.5))
+		throw new Error("speed: 0.7 to 1.5.");
+	if (
+		patch.temperature !== undefined &&
+		!(patch.temperature >= 0 && patch.temperature <= 2)
+	) {
+		throw new Error("temperature: 0 to 2.");
+	}
+	const next = { ...v, ...patch };
+	writeFileSync(
+		join(voicesDir(stateDir), name, "meta.json"),
+		JSON.stringify(next, null, 2),
+		{ mode: 0o600 },
+	);
+	return next;
 }
 
 export function removeVoice(stateDir: string, name: string): boolean {

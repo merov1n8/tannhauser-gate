@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ElevenLabsConfig } from "./providers/elevenlabs.ts";
 import type { FalConfig } from "./providers/fal.ts";
+import type { GoogleReportsConfig } from "./providers/google-reports.ts";
 import type { LocalAudioConfig } from "./providers/local-audio.ts";
 import type { LocalTtsConfig } from "./providers/local-tts.ts";
 import type { MeshyConfig } from "./providers/meshy.ts";
@@ -33,6 +34,7 @@ export interface Config {
 		fal: FalConfig;
 		openaiImage: OpenAIImageConfig;
 		youtube: YouTubeConfig;
+		googleReports: GoogleReportsConfig;
 	};
 }
 
@@ -83,6 +85,16 @@ const defaults = (dir: string): Config => ({
 		},
 		render: { enabled: true },
 		openaiImage: { enabled: true, command: "codex", model: "gpt-6.2-astra" },
+		googleReports: {
+			enabled: true,
+			ga4Url: "https://analyticsdata.googleapis.com/v1beta",
+			searchConsoleUrl: "https://www.googleapis.com/webmasters/v3",
+			urlInspectionUrl:
+				"https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
+			admobUrl: "https://admob.googleapis.com/v1",
+			adsUrl: "https://googleads.googleapis.com/v26",
+			tokenUrl: "https://oauth2.googleapis.com/token",
+		},
 		youtube: {
 			enabled: true,
 			allowPublic: false,
@@ -140,6 +152,10 @@ export function loadConfig(dir = stateDir()): Config {
 				...user.providers?.openaiImage,
 			},
 			youtube: { ...base.providers.youtube, ...user.providers?.youtube },
+			googleReports: {
+				...base.providers.googleReports,
+				...user.providers?.googleReports,
+			},
 			localAudio: {
 				...base.providers.localAudio,
 				...user.providers?.localAudio,

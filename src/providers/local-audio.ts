@@ -1,9 +1,10 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { link, mkdir, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { basename, extname, join } from "node:path";
+import { promisify } from "node:util";
 import { z } from "zod";
 import { InputError } from "../engine.ts";
 import { log } from "../log.ts";
@@ -33,6 +34,25 @@ const QWEN3_LANGS = new Set([
 ]);
 const HIGGS_CREDIT =
 	"This audio was created with Boson AI's Higgs Audio — https://www.boson.ai/higgs-audio";
+
+const run = promisify(execFile);
+
+/** Changes tempo without changing pitch (ffmpeg atempo), in place. */
+async function retime(file: string, speed: number): Promise<void> {
+	const out = `${file}.atempo.wav`;
+	await run("ffmpeg", [
+		"-hide_banner",
+		"-loglevel",
+		"error",
+		"-y",
+		"-i",
+		file,
+		"-filter:a",
+		`atempo=${speed}`,
+		out,
+	]);
+	await rename(out, file);
+}
 
 const freePort = () =>
 	new Promise<number>((resolve, reject) => {
@@ -159,6 +179,10 @@ export function localAudioAdapter(
 		const voice = args.voice
 			? getVoice(stateDir, args.voice as string)
 			: undefined;
+		// Call arguments win over the voice's saved defaults.
+		const speed = (args.speed as number | undefined) ?? voice?.speed ?? 1;
+		const temperature =
+			(args.temperature as number | undefined) ?? voice?.temperature;
 		// Re-check at write time: the volume may have been unmounted since the call was accepted.
 		const dir = outDir(args.output_dir);
 		await mkdir(dir, { recursive: true });
@@ -184,9 +208,7 @@ export function localAudioAdapter(
 				lang,
 				...(voice ? { ref_audio: voice.file, ref_text: voice.text } : {}),
 				...(args.seed !== undefined ? { seed: args.seed } : {}),
-				...(args.temperature !== undefined
-					? { temperature: args.temperature }
-					: {}),
+				...(temperature !== undefined ? { temperature } : {}),
 				items: items.map((it) => ({ text: it.text, out_path: it.tmp })),
 			},
 			ctx.signal,
@@ -196,13 +218,14 @@ export function localAudioAdapter(
 		const files = [];
 		for (const [i, it] of items.entries()) {
 			try {
+				if (speed !== 1) await retime(it.tmp, speed);
 				await link(it.tmp, it.file); // never replaces an existing file
 			} finally {
 				await unlink(it.tmp).catch(() => {});
 			}
 			files.push({
 				path: it.file,
-				duration_s: out.items[i].duration_s,
+				duration_s: Math.round((out.items[i].duration_s / speed) * 1000) / 1000,
 				elapsed_s: out.items[i].elapsed_s,
 			});
 		}
@@ -211,6 +234,7 @@ export function localAudioAdapter(
 			model: config.models[engine as "qwen3" | "higgs"],
 			voice: voice?.name ?? null,
 			lang,
+			speed,
 			sample_rate: out.items[0]?.sample_rate,
 			files,
 			...(engine === "higgs"
@@ -305,7 +329,20 @@ export function localAudioAdapter(
 						.string()
 						.describe("Directory under an allowed root; created if missing."),
 					seed: z.number().int().optional(),
-					temperature: z.number().min(0).max(2).optional(),
+					temperature: z
+						.number()
+						.min(0)
+						.max(2)
+						.optional()
+						.describe("Defaults to the voice's saved temperature."),
+					speed: z
+						.number()
+						.min(0.7)
+						.max(1.5)
+						.optional()
+						.describe(
+							"Tempo, pitch kept (1.05 = 5% faster). Defaults to the voice's saved speed.",
+						),
 				}),
 				pollIntervalMs: 3000,
 				ttlMs: 7 * 24 * 3_600_000,

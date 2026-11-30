@@ -83,19 +83,42 @@ def tts(req: dict) -> dict:
     return {"items": out}
 
 
+def speech_start(audio: np.ndarray, rate: int = 16000) -> float:
+    """Seconds of leading silence (or a lone click) before sustained speech, minus a 0.3 s margin."""
+    win = rate // 10  # 100 ms windows
+    if len(audio) < win:
+        return 0.0
+    frames = audio[: len(audio) // win * win].reshape(-1, win)
+    loud = np.sqrt((frames**2).mean(axis=1)) > 0.02  # about -34 dBFS
+    for i in range(len(loud) - 5):
+        if loud[i : i + 5].sum() >= 4:  # speech, not a click: 4 of 5 windows loud
+            return max(0.0, i / 10 - 0.3)
+    return 0.0
+
+
 def transcribe(req: dict) -> dict:
     import mlx_whisper
+    from mlx_whisper.audio import load_audio
 
-    opts = {"path_or_hf_repo": req["model"], "word_timestamps": bool(req.get("word_timestamps", True))}
+    # Leading silence plus a stray click made Whisper hallucinate one line for a
+    # whole Hungarian recording; skip it and shift timestamps back afterwards.
+    audio = load_audio(req["path"])
+    offset = speech_start(audio)
+    opts = {
+        "path_or_hf_repo": req["model"],
+        "word_timestamps": bool(req.get("word_timestamps", True)),
+        "condition_on_previous_text": False,
+    }
     if req.get("language"):
         opts["language"] = req["language"]
-    r = mlx_whisper.transcribe(req["path"], **opts)
+    r = mlx_whisper.transcribe(audio[int(offset * 16000) :], **opts)
+    t = lambda x: round(x + offset, 2)
     segments = [
         {
-            "start": s["start"],
-            "end": s["end"],
+            "start": t(s["start"]),
+            "end": t(s["end"]),
             "text": s["text"].strip(),
-            **({"words": [{"word": w["word"], "start": w["start"], "end": w["end"]} for w in s.get("words", [])]}
+            **({"words": [{"word": w["word"], "start": t(w["start"]), "end": t(w["end"])} for w in s.get("words", [])]}
                if opts["word_timestamps"] else {}),
         }
         for s in r["segments"]

@@ -1,11 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { extname } from "node:path";
 import { Readable } from "node:stream";
 import { z } from "zod";
 import { InputError } from "../engine.ts";
+import { refreshAccessToken } from "../google-auth.ts";
 import { PathError, resolveAllowed } from "../paths.ts";
 import type { Adapter, CallContext } from "./types.ts";
 
@@ -19,7 +18,7 @@ export interface YouTubeConfig {
 	thumbnailUrl: string;
 }
 
-const SCOPE = "https://www.googleapis.com/auth/youtube.upload";
+export const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
 const SECRET = {
 	id: "youtube_client_id",
 	secret: "youtube_client_secret",
@@ -40,82 +39,6 @@ const VIDEO_MIME: Record<string, string> = {
 };
 
 /**
- * One-time OAuth (installed-app loopback flow with PKCE). Prints a URL to open
- * in a browser on this machine (or through an SSH port forward), receives the
- * code on 127.0.0.1, and returns the refresh token for the secrets file.
- */
-export async function authorize(
-	config: YouTubeConfig,
-	clientId: string,
-	clientSecret: string,
-	print: (s: string) => void,
-): Promise<string> {
-	const verifier = randomBytes(32).toString("base64url");
-	const challenge = createHash("sha256").update(verifier).digest("base64url");
-	const state = randomBytes(16).toString("hex");
-	return new Promise((resolve, reject) => {
-		const server = createServer(async (req, res) => {
-			const url = new URL(req.url ?? "/", "http://127.0.0.1");
-			const code = url.searchParams.get("code");
-			if (url.searchParams.get("state") !== state || !code) {
-				res.writeHead(400).end("Authorization failed. You can close this tab.");
-				return;
-			}
-			try {
-				const redirect = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-				const r = await fetch(config.tokenUrl, {
-					method: "POST",
-					headers: { "content-type": "application/x-www-form-urlencoded" },
-					body: new URLSearchParams({
-						grant_type: "authorization_code",
-						code,
-						client_id: clientId,
-						client_secret: clientSecret,
-						redirect_uri: redirect,
-						code_verifier: verifier,
-					}),
-				});
-				const body = (await r.json()) as {
-					refresh_token?: string;
-					error?: string;
-				};
-				if (!body.refresh_token)
-					throw new Error(`no refresh token (${body.error ?? r.status})`);
-				res
-					.writeHead(200)
-					.end(
-						"keygate is authorized for YouTube uploads. You can close this tab.",
-					);
-				resolve(body.refresh_token);
-			} catch (err) {
-				res.writeHead(500).end("Token exchange failed. See the terminal.");
-				reject(err);
-			} finally {
-				server.close();
-			}
-		});
-		server.listen(0, "127.0.0.1", () => {
-			const port = (server.address() as { port: number }).port;
-			const url = new URL(config.authUrl);
-			url.search = new URLSearchParams({
-				client_id: clientId,
-				redirect_uri: `http://127.0.0.1:${port}`,
-				response_type: "code",
-				scope: SCOPE,
-				access_type: "offline",
-				prompt: "consent",
-				code_challenge: challenge,
-				code_challenge_method: "S256",
-				state,
-			}).toString();
-			print(
-				`Open this URL in a browser on this machine (or forward port ${port} over SSH):\n${url}`,
-			);
-		});
-	});
-}
-
-/**
  * YouTube upload (videos.insert, resumable) and optional thumbnail. Private by
  * default; public or scheduled publishing only when config.allowPublic is set.
  * The upload session URI is stored before sending bytes, so a gateway restart
@@ -134,27 +57,7 @@ export function youtubeAdapter(
 				"YouTube is not authorized. Set youtube_client_id and youtube_client_secret, then run: keygate youtube auth",
 			);
 		}
-		const r = await fetch(config.tokenUrl, {
-			method: "POST",
-			headers: { "content-type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({
-				grant_type: "refresh_token",
-				refresh_token: refresh,
-				client_id: id,
-				client_secret: secret,
-			}),
-			signal: ctx.signal,
-		});
-		const body = (await r.json()) as {
-			access_token?: string;
-			error?: string;
-			error_description?: string;
-		};
-		if (!body.access_token)
-			throw new Error(
-				`YouTube token refresh failed: ${body.error ?? r.status} ${body.error_description ?? ""}`.trim(),
-			);
-		return body.access_token;
+		return refreshAccessToken(id, secret, refresh, ctx.signal, config.tokenUrl);
 	};
 
 	/** Sends the bytes from wherever the session stands; returns the created video resource. */
