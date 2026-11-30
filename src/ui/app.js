@@ -43,9 +43,13 @@ for (const b of document.querySelectorAll("nav button")) {
 }
 
 // Jobs: start through the engine, then follow until terminal.
+/** How long one part may reasonably take before we flag it (chars/6 s of audio, twice, plus model load). */
+const slowAfterS = (text) => Math.round((text.length / 6 + 3) * 2 + 30);
+
 async function runJob(tool, args, out, button) {
 	out.replaceChildren(el("div", {}, "Starting…"));
 	button.disabled = true;
+	let last; // latest progress, kept to show where a job stopped
 	try {
 		const { job_id } = await api("run", {
 			method: "POST",
@@ -53,21 +57,32 @@ async function runJob(tool, args, out, button) {
 		});
 		const cancel = el(
 			"button",
-			{ onclick: () => api(`jobs/${job_id}`, { method: "DELETE" }) },
+			{
+				type: "button",
+				onclick: () => api(`jobs/${job_id}`, { method: "DELETE" }),
+			},
 			"Cancel",
 		);
 		const line = el("div", {}, "Working…");
-		out.replaceChildren(line, cancel);
+		const current = el("div", { class: "mono part" });
+		out.replaceChildren(line, cancel, current);
 		for (;;) {
-			const j = await api(`jobs/${job_id}?wait=20`);
+			const j = await api(`jobs/${job_id}?wait=5`);
+			if (j.progress) last = j.progress;
 			if (j.status === "working") {
-				line.textContent =
-					j.message === "waiting for gpu"
-						? "Waiting for the GPU (another local job is running)…"
-						: "Generating…";
+				if (j.message === "waiting for gpu") {
+					line.textContent =
+						"Waiting for the GPU (another local job is running)…";
+				} else if (last && last.done < last.total) {
+					const secs = Math.round((Date.now() - last.at) / 1000);
+					const slow = last.current && secs > slowAfterS(last.current);
+					line.textContent = `Part ${last.done + 1} of ${last.total} · ${secs}s on this part${slow ? " · taking unusually long, check this text:" : ""}`;
+					line.className = slow ? "status-failed" : "";
+					current.textContent = last.current ?? "";
+				} else line.textContent = "Generating…";
 				continue;
 			}
-			showResult(j, out);
+			showResult(j, out, last);
 			return j;
 		}
 	} catch (e) {
@@ -77,12 +92,20 @@ async function runJob(tool, args, out, button) {
 	}
 }
 
-function showResult(job, out) {
+function showResult(job, out, last) {
 	const text = job.result?.content?.[0]?.text ?? "";
 	if (job.status !== "completed") {
-		out.replaceChildren(
+		const nodes = [
 			el("div", { class: "status-failed" }, `${job.status}: ${text}`),
-		);
+		];
+		if (last?.current && last.done < last.total) {
+			// Where it stopped: the text of the part in progress, to inspect later.
+			nodes.push(
+				el("div", {}, `Stopped at part ${last.done + 1} of ${last.total}:`),
+				el("div", { class: "mono part" }, last.current),
+			);
+		}
+		out.replaceChildren(...nodes);
 		return;
 	}
 	let meta;

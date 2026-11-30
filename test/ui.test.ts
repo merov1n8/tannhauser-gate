@@ -211,4 +211,38 @@ describe("web UI", () => {
 		});
 		expect(other.status).toBe(400);
 	});
+
+	it("shows progress with the current text in memory only, and where a job stopped", async () => {
+		const t = await setup();
+		const text = Array.from(
+			{ length: 40 },
+			(_, i) => `SLOW sentence number ${i} is here.`,
+		).join(" ");
+		const { job_id } = JSON.parse(
+			(
+				await t.authed("/api/run", {
+					method: "POST",
+					body: { tool: "tts_read", args: { text, lang: "en" } },
+				})
+			).body,
+		);
+		let progress: { done: number; total: number; current?: string } | undefined;
+		for (let i = 0; i < 50 && !progress?.current; i++) {
+			progress = JSON.parse(
+				(await t.authed(`/api/jobs/${job_id}`)).body,
+			).progress;
+			await new Promise((r) => setTimeout(r, 20));
+		}
+		expect(progress?.total).toBeGreaterThan(1);
+		expect(progress?.current).toMatch(/sentence number/);
+		await t.authed(`/api/jobs/${job_id}`, { method: "DELETE" });
+		const after = JSON.parse(
+			(await t.authed(`/api/jobs/${job_id}?wait=5`)).body,
+		);
+		expect(after.status).toBe("cancelled");
+		expect(after.progress.current).toMatch(/sentence number/); // where it stopped, still visible
+		expect(JSON.stringify(h?.daemon.engine.list())).not.toContain(
+			"Sentence number",
+		); // never stored
+	});
 });

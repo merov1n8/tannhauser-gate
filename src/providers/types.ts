@@ -15,6 +15,17 @@ export interface CallContext {
 	secret(name: string): string | undefined;
 	/** Records a provider-side job id as soon as it is known, before polling. */
 	setProviderRef(ref: unknown): void;
+	/**
+	 * Reports progress (memory only, never stored). `current` may hold the text
+	 * being processed so the local UI can show where a job is or stopped.
+	 */
+	progress?(p: Progress): void;
+}
+
+export interface Progress {
+	done: number;
+	total: number;
+	current?: string;
 }
 
 export interface ToolDef {

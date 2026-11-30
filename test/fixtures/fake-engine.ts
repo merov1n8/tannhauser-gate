@@ -43,6 +43,8 @@ createServer(async (req, res) => {
 	if (req.url === "/tts") {
 		if (r.items.some((i: { text: string }) => i.text === "CRASH"))
 			process.exit(3);
+		if (r.items.some((i: { text: string }) => i.text.includes("SLOW")))
+			await new Promise((ok) => setTimeout(ok, 400));
 		for (const it of r.items) writeFileSync(it.out_path, wav());
 		return res.writeHead(200).end(
 			JSON.stringify({

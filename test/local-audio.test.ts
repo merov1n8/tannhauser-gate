@@ -189,7 +189,11 @@ describe("local audio adapter", () => {
 		expect(existsSync(out.path)).toBe(true);
 		const { readdirSync } = await import("node:fs");
 		expect(readdirSync(join(root, "read"))).toEqual(["long.mp3"]); // no leftover parts
-		const last = requests().at(-1) as { items: unknown[] };
-		expect(last.items.length).toBe(out.chunks);
+		// One engine request per chunk, so progress and cancel work between chunks.
+		const tts = requests().filter((r) => r.path === "/tts") as {
+			items: unknown[];
+		}[];
+		expect(tts).toHaveLength(out.chunks);
+		expect(tts.every((r) => r.items.length === 1)).toBe(true);
 	});
 });

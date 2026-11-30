@@ -155,11 +155,14 @@ export async function startDaemon(
 		uiPort: ui?.port,
 		engine,
 		async close() {
+			// Open keep-alive connections (e.g. a browser tab) must not hold the shutdown.
+			ui?.server.closeAllConnections();
 			if (ui)
 				await new Promise<void>((resolve) => ui.server.close(() => resolve()));
 			await handler.close();
 			for (const adapter of adapters) await adapter.stop?.().catch(() => {});
 			await engine.close();
+			http.closeAllConnections();
 			await new Promise<void>((resolve) => http.close(() => resolve()));
 			db.close();
 		},
@@ -169,6 +172,10 @@ export async function startDaemon(
 if (import.meta.main) {
 	const daemon = await startDaemon(loadConfig());
 	for (const sig of ["SIGTERM", "SIGINT"] as const) {
-		process.on(sig, () => void daemon.close().then(() => process.exit(0)));
+		process.on(sig, () => {
+			// Never hang on shutdown: launchd and Ctrl+C expect the process to go away.
+			setTimeout(() => process.exit(1), 10_000).unref();
+			void daemon.close().then(() => process.exit(0));
+		});
 	}
 }

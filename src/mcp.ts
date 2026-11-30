@@ -45,6 +45,11 @@ export function pendingPayload(engine: Engine, job: JobRow): CallToolResult {
 			status: job.status,
 			tool: job.tool,
 			elapsed_s: Math.round((Date.now() - job.created_at) / 1000),
+			...(engine.progress(job.id)
+				? {
+						progress: `${engine.progress(job.id)?.done}/${engine.progress(job.id)?.total}`,
+					}
+				: {}),
 			poll_interval_s: Math.ceil((def?.pollIntervalMs ?? 5000) / 1000),
 			next: "Call job_status with this job_id (wait_seconds up to 30) until the status is terminal.",
 		}),

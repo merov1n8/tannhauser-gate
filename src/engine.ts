@@ -5,7 +5,12 @@ import type { JobRow, JobStatus } from "./db.ts";
 import { GpuLock } from "./gpu.ts";
 import { log } from "./log.ts";
 import { marker, scrubPrivate } from "./private.ts";
-import type { Adapter, CallContext, ToolDef } from "./providers/types.ts";
+import type {
+	Adapter,
+	CallContext,
+	Progress,
+	ToolDef,
+} from "./providers/types.ts";
 import { redact } from "./redact.ts";
 
 export class LimitError extends Error {}
@@ -38,6 +43,8 @@ const errorResult = (text: string): CallToolResult => ({
  */
 export class Engine {
 	private readonly running = new Map<string, Running>();
+	/** Latest progress per job, memory only (may contain private text). */
+	private readonly progressMap = new Map<string, Progress & { at: number }>();
 	/** Full results of tools with private result blocks; never on disk. */
 	private readonly memoryResults = new Map<
 		string,
@@ -218,6 +225,11 @@ export class Engine {
 		return this.get(id);
 	}
 
+	/** Latest reported progress, with the time it was reported (memory only). */
+	progress(id: string): (Progress & { at: number }) | undefined {
+		return this.progressMap.get(id);
+	}
+
 	result(job: JobRow): CallToolResult | undefined {
 		const mem = this.memoryResults.get(job.id);
 		if (mem && mem.exp > Date.now()) return mem.result;
@@ -312,6 +324,12 @@ export class Engine {
 			signal: abort.signal,
 			jobId: id,
 			secret: this.secret,
+			progress: (p) => {
+				const now = Date.now();
+				for (const [k, v] of this.progressMap)
+					if (now - v.at > 3_600_000) this.progressMap.delete(k);
+				this.progressMap.set(id, { ...p, at: now });
+			},
 			setProviderRef: (ref) => {
 				this.db
 					.prepare(

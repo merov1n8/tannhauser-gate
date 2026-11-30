@@ -187,12 +187,27 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(500, {"error": f"{type(e).__name__}: {e}"})
 
 
+def watch_parent(pid: int) -> None:
+    """Exit when the gateway is gone, even if it died without stopping us."""
+    while True:
+        time.sleep(2)
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            os._exit(0)
+        except PermissionError:
+            pass  # exists, owned by someone else: still alive
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, required=True)
     args = p.parse_args()
     if not TOKEN:
         sys.exit("KEYGATE_ENGINE_TOKEN is required")
+    parent = int(os.environ.get("KEYGATE_PARENT_PID", "0"))
+    if parent > 0:
+        threading.Thread(target=watch_parent, args=(parent,), daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"keygate engines listening on 127.0.0.1:{args.port}", flush=True)
     server.serve_forever()

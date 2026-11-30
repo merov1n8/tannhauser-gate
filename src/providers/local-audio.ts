@@ -149,6 +149,8 @@ export function localAudioAdapter(
 			PATH: process.env.PATH ?? "/usr/bin:/bin",
 			HOME: process.env.HOME ?? "",
 			KEYGATE_ENGINE_TOKEN: token,
+			// The engine exits on its own if this process dies without stopping it.
+			KEYGATE_PARENT_PID: String(process.pid),
 			HF_HOME: join(stateDir, "models"),
 			HF_HUB_DISABLE_TELEMETRY: "1",
 		};
@@ -287,26 +289,34 @@ export function localAudioAdapter(
 				};
 			},
 		);
-		const out = (await call(
-			"/tts",
-			{
-				engine,
-				model: config.models[engine as "qwen3" | "higgs"],
-				lang,
-				...(voice ? { ref_audio: voice.file, ref_text: voice.text } : {}),
-				...(args.seed !== undefined ? { seed: args.seed } : {}),
-				...(temperature !== undefined ? { temperature } : {}),
-				items: items.map((it) => ({ text: it.text, out_path: it.tmp })),
-			},
-			ctx.signal,
-		)) as {
-			items: {
-				duration_s: number;
-				elapsed_s: number;
-				sample_rate: number;
-				warning?: string;
-			}[];
+		type Done = {
+			duration_s: number;
+			elapsed_s: number;
+			sample_rate: number;
+			warning?: string;
 		};
+		// One engine request per item: progress is visible, and a cancel takes
+		// effect between items instead of after the whole batch.
+		const out: { items: Done[] } = { items: [] };
+		for (const [i, it] of items.entries()) {
+			if (ctx.signal.aborted) throw new Error("cancelled");
+			ctx.progress?.({ done: i, total: items.length, current: it.text });
+			const r = (await call(
+				"/tts",
+				{
+					engine,
+					model: config.models[engine as "qwen3" | "higgs"],
+					lang,
+					...(voice ? { ref_audio: voice.file, ref_text: voice.text } : {}),
+					...(args.seed !== undefined ? { seed: args.seed } : {}),
+					...(temperature !== undefined ? { temperature } : {}),
+					items: [{ text: it.text, out_path: it.tmp }],
+				},
+				ctx.signal,
+			)) as { items: Done[] };
+			out.items.push(r.items[0]);
+		}
+		ctx.progress?.({ done: items.length, total: items.length });
 		const files = [];
 		for (const [i, it] of items.entries()) {
 			try {

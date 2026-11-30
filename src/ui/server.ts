@@ -240,11 +240,14 @@ export async function startUi(
 			);
 			if (!job) return json(res, 404, { error: "Job not found." });
 			const result = isTerminal(job.status) ? o.engine.result(job) : undefined;
+			// Progress (with the text being spoken) is memory-only and shown only here, locally.
+			const progress = o.engine.progress(job.id);
 			return json(res, 200, {
 				id: job.id,
 				status: job.status,
 				message: job.status_message,
 				result,
+				progress,
 			});
 		}
 

@@ -227,3 +227,15 @@ summary {
 	cursor: pointer;
 	color: var(--muted);
 }
+.part {
+	white-space: pre-wrap;
+	background: var(--card);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 8px 10px;
+	max-height: 160px;
+	overflow: auto;
+}
+.part:empty {
+	display: none;
+}
