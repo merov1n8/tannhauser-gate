@@ -307,6 +307,7 @@ export function openaiReviewAdapter(
 						.optional()
 						.describe("What the review should concentrate on."),
 				}),
+				metered: true,
 				pollIntervalMs: 15_000,
 				ttlMs: 7 * 24 * 3_600_000,
 				promoteAfterMs: 0,

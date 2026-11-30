@@ -18,7 +18,7 @@ export interface Config {
 	/** A call still running after this many ms is handed back as a job. */
 	promoteAfterMs: number;
 	maxConcurrentJobs: number;
-	/** Jobs started per rolling hour; 0 disables the cap. */
+	/** Paid / plan-quota calls per rolling hour (local and free tools never count); 0 disables. */
 	maxJobsPerHour: number;
 	/** Heavy local jobs on the GPU at once (TTS, transcription, render, Ollama). */
 	gpuSlots: number;

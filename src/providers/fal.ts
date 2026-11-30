@@ -250,6 +250,7 @@ export function falAdapter(
 							"Output names are <prefix>-<n>.<ext>; defaults to the job id.",
 						),
 				}),
+				metered: true,
 				pollIntervalMs: 5000,
 				ttlMs: 7 * 24 * 3_600_000,
 			},

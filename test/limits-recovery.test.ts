@@ -17,17 +17,30 @@ afterEach(async () => {
 });
 
 describe("limits stop a call before the provider is contacted", () => {
-	it("hourly cap", async () => {
-		const adapter = fakeAdapter(async () => ({
+	it("hourly cap counts only metered (paid) tools", async () => {
+		const base = fakeAdapter(async () => ({
 			content: [{ type: "text", text: "ok" }],
 		}));
+		const free = base.tools()[0];
+		const adapter = {
+			...base,
+			tools: () => [
+				{ ...free, name: "fake_paid", metered: true },
+				{ ...free, name: "fake_free" },
+			],
+		};
 		h = await harness(testConfig(undefined, { maxJobsPerHour: 2 }), [adapter]);
-		await h.client.callTool({ name: "fake_run", arguments: {} });
-		await h.client.callTool({ name: "fake_run", arguments: {} });
-		const third = await h.client.callTool({ name: "fake_run", arguments: {} });
+		for (let i = 0; i < 3; i++) {
+			const r = await h.client.callTool({ name: "fake_free", arguments: {} });
+			expect(r.isError).toBeFalsy(); // free/local calls never count
+		}
+		await h.client.callTool({ name: "fake_paid", arguments: {} });
+		await h.client.callTool({ name: "fake_paid", arguments: {} });
+		const third = await h.client.callTool({ name: "fake_paid", arguments: {} });
 		expect(third.isError).toBe(true);
-		expect(textOf(third)).toMatch(/Hourly job limit/);
-		expect(adapter.calls).toBe(2);
+		expect(textOf(third)).toMatch(/Hourly limit for paid calls/);
+		const after = await h.client.callTool({ name: "fake_free", arguments: {} });
+		expect(after.isError).toBeFalsy(); // free stays usable at the cap
 	});
 
 	it("global and per-adapter concurrency", async () => {

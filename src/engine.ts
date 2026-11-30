@@ -157,7 +157,7 @@ export class Engine {
 		if (!entry) throw new Error(`Unknown tool: ${tool}`);
 		const { adapter } = entry;
 		const args = adapter.prepare ? adapter.prepare(tool, rawArgs) : rawArgs;
-		this.checkLimits(adapter);
+		this.checkLimits(adapter, entry.def.metered === true);
 
 		const id = randomBytes(16).toString("base64url");
 		const now = Date.now();
@@ -285,7 +285,7 @@ export class Engine {
 			.run(Date.now(), tool, hash, jobId, outcome);
 	}
 
-	private checkLimits(adapter: Adapter): void {
+	private checkLimits(adapter: Adapter, metered: boolean): void {
 		if (this.running.size >= this.limits.maxConcurrentJobs) {
 			throw new LimitError(
 				`Concurrency limit reached (${this.limits.maxConcurrentJobs} jobs running). Retry later.`,
@@ -301,13 +301,19 @@ export class Engine {
 				);
 			}
 		}
-		if (this.limits.maxJobsPerHour > 0) {
+		// Only paid / plan-quota calls are counted; local and free ones never are.
+		if (this.limits.maxJobsPerHour > 0 && metered) {
+			const names = this.tools()
+				.filter((t) => t.metered)
+				.map((t) => t.name);
 			const { n } = this.db
-				.prepare("SELECT COUNT(*) AS n FROM jobs WHERE created_at > ?")
-				.get(Date.now() - 3_600_000) as { n: number };
+				.prepare(
+					"SELECT COUNT(*) AS n FROM jobs WHERE created_at > ? AND tool IN (SELECT value FROM json_each(?))",
+				)
+				.get(Date.now() - 3_600_000, JSON.stringify(names)) as { n: number };
 			if (n >= this.limits.maxJobsPerHour) {
 				throw new LimitError(
-					`Hourly job limit reached (${this.limits.maxJobsPerHour} per hour). Retry later.`,
+					`Hourly limit for paid calls reached (${this.limits.maxJobsPerHour} per hour). Retry later.`,
 				);
 			}
 		}

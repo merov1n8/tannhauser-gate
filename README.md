@@ -232,8 +232,10 @@ The state directory defaults to `~/Library/Application Support/keygate`
 ```
 
 Other keys: `port` (default 7411), `promoteAfterMs` (10000),
-`maxConcurrentJobs` (4), `maxJobsPerHour` (60, 0 disables), and `enabled` per
-provider.
+`maxConcurrentJobs` (4), `maxJobsPerHour` (60, 0 disables; counts only calls
+that cost money or plan quota: ElevenLabs generation, fal_run, Meshy tasks,
+openai_image, openai_review; local and free tools never count), and `enabled`
+per provider.
 
 Run it in the foreground with `pnpm start`, or install it as a LaunchAgent
 (KeepAlive, logs in `<stateDir>/logs/`):

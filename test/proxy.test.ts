@@ -31,6 +31,7 @@ async function setup() {
 		inputPathArgs: ["file_path"],
 		outputPathArgs: {},
 		idempotent: ["fake_echo"],
+		metered: [],
 		pollIntervalMs: 100,
 		ttlMs: 60_000,
 		callTimeoutMs: 10_000,

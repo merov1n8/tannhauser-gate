@@ -179,6 +179,7 @@ export function openaiImageAdapter(
 						.regex(/^[\w.-]+$/)
 						.optional(),
 				}),
+				metered: true,
 				pollIntervalMs: 5000,
 				ttlMs: 7 * 24 * 3_600_000,
 				promoteAfterMs: 0,

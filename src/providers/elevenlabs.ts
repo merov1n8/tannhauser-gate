@@ -70,6 +70,7 @@ const TOOLS: ToolDef[] = [
 		}),
 		pollIntervalMs: 3000,
 		ttlMs: 7 * 24 * 3_600_000,
+		metered: true,
 	},
 	{
 		name: "elevenlabs_text_to_sound_effects",
@@ -88,6 +89,7 @@ const TOOLS: ToolDef[] = [
 		}),
 		pollIntervalMs: 3000,
 		ttlMs: 7 * 24 * 3_600_000,
+		metered: true,
 	},
 	{
 		name: "elevenlabs_compose_music",
@@ -102,6 +104,7 @@ const TOOLS: ToolDef[] = [
 		}),
 		pollIntervalMs: 10_000,
 		ttlMs: 7 * 24 * 3_600_000,
+		metered: true,
 	},
 	{
 		name: "elevenlabs_search_voices",

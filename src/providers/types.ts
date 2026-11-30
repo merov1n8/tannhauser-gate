@@ -42,6 +42,11 @@ export interface ToolDef {
 	/** Overrides the adapter's usesGpu for this tool. */
 	usesGpu?: boolean;
 	/**
+	 * Costs money or plan quota per call (paid API, ChatGPT plan). Only these
+	 * count toward maxJobsPerHour; local and free calls never do.
+	 */
+	metered?: boolean;
+	/**
 	 * Input fields never written to the database (dot paths, arrays expanded,
 	 * e.g. "items.text"). Stored as length + hash; only memory holds the text.
 	 */

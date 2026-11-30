@@ -29,6 +29,8 @@ export interface ProxySpec {
 	outputPathArgs: Record<string, string[]>;
 	/** Read-only tools that are safe to call again after a daemon restart. */
 	idempotent: string[];
+	/** Tools that cost money or credits per call (count toward maxJobsPerHour). */
+	metered: string[];
 	pollIntervalMs: number;
 	ttlMs: number | null;
 	/** Per-call timeout for the upstream request. */
@@ -156,6 +158,7 @@ export function proxyAdapter(
 					inputSchema: fromJsonSchema(t.inputSchema as JsonSchemaType),
 					pollIntervalMs: spec.pollIntervalMs,
 					ttlMs: spec.ttlMs,
+					metered: spec.metered.includes(t.name),
 				}));
 			const missing = spec.allow.filter(
 				(n) => !tools.some((t) => t.name === n),
