@@ -5,12 +5,14 @@ import type { Config } from "./config.ts";
 import {
 	DAEMON_LABEL,
 	status as launchdStatus,
+	repoDir,
 	servicePath,
 	UPDATE_LABEL,
 } from "./launchd.ts";
 import { isMounted } from "./paths.ts";
 import { resolveCodex } from "./providers/openai-review.ts";
 import { SecretResolver } from "./secrets.ts";
+import { listVoices } from "./voices.ts";
 
 type Level = "ok" | "warn" | "fail";
 export interface Check {
@@ -26,11 +28,11 @@ const mode = (p: string) =>
  * Runs a command with the PATH the launchd jobs get, so the checks reflect the
  * installed service rather than this shell. Returns stdout+stderr on exit 0.
  */
-const run = (cmd: string, args: string[]) => {
+const run = (cmd: string, args: string[], env: Record<string, string> = {}) => {
 	const r = spawnSync(cmd, args, {
 		encoding: "utf8",
 		timeout: 15_000,
-		env: { ...process.env, PATH: servicePath() },
+		env: { ...process.env, PATH: servicePath(), ...env },
 	});
 	return r.status === 0 ? `${r.stdout}${r.stderr}`.trim() : undefined;
 };
@@ -176,6 +178,63 @@ export async function doctor(config: Config): Promise<Check[]> {
 			typeof r === "number"
 				? `${p.localTts.url} answers`
 				: `${p.localTts.url}: ${r}`,
+		);
+	}
+
+	if (p.fal.enabled) needSecret("fal", "fal");
+	if (p.youtube.enabled) {
+		const ok = [
+			"youtube_client_id",
+			"youtube_client_secret",
+			"youtube_refresh_token",
+		].every((n) => secrets.get(n));
+		add(
+			ok ? "ok" : "warn",
+			"youtube",
+			ok
+				? `authorized (public uploads ${p.youtube.allowPublic ? "allowed" : "off"})`
+				: "not authorized (keygate youtube auth)",
+		);
+	}
+	if (p.localAudio.enabled) {
+		const uv = run("/bin/sh", ["-c", `command -v ${p.localAudio.uv}`]);
+		add(uv ? "ok" : "fail", "uv", uv ?? `${p.localAudio.uv} not on PATH`);
+		const venv = join(repoDir(), "engines", ".venv");
+		add(
+			existsSync(venv) ? "ok" : "fail",
+			"audio engines",
+			existsSync(venv)
+				? "installed"
+				: "missing (uv sync --frozen --project engines)",
+		);
+		add("ok", "voices", `${listVoices(stateDir).length} registered`);
+	}
+	if (p.render.enabled || p.localAudio.enabled) {
+		const ff = run("/bin/sh", ["-c", "command -v ffmpeg"]);
+		add(
+			ff ? "ok" : "warn",
+			"ffmpeg",
+			ff ?? "not on PATH (brew install ffmpeg)",
+		);
+	}
+	if (p.render.enabled) {
+		const chrome = run(
+			join(repoDir(), "node_modules", ".bin", "hyperframes"),
+			["browser", "path"],
+			{
+				HYPERFRAMES_NO_TELEMETRY: "1",
+				HYPERFRAMES_NO_UPDATE_CHECK: "1",
+				HYPERFRAMES_NO_AUTO_INSTALL: "1",
+				DO_NOT_TRACK: "1",
+			},
+		);
+		const path = chrome?.split("\n").at(-1);
+		add(
+			path && existsSync(path) ? "ok" : "fail",
+			"render browser",
+			path && existsSync(path)
+				? "chrome-headless-shell ready"
+				: "missing (node_modules/.bin/hyperframes browser ensure)",
 		);
 	}
 

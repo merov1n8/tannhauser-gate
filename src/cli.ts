@@ -15,6 +15,7 @@ import {
 } from "./launchd.ts";
 import { describeSecrets, removeSecret, setSecret } from "./secrets.ts";
 import { update, waitHealthy } from "./update.ts";
+import { addVoice, listVoices, removeVoice } from "./voices.ts";
 
 const usage = `usage:
   keygate secret set|rotate <name>   (value read from stdin)
@@ -23,6 +24,10 @@ const usage = `usage:
   keygate token rotate               (prints the new token once)
   keygate jobs list
   keygate jobs show <id>
+  keygate voice add <name> --file <audio> --lang <en|hu|..> --text "<exact transcript>" [--note "..."]
+  keygate voice list
+  keygate voice rm <name>
+  keygate youtube auth               (one-time OAuth; needs youtube_client_id and youtube_client_secret)
   keygate doctor                     (config, keys, providers, daemon, launchd)
   keygate install [--no-update]      (LaunchAgents for the daemon and the hourly updater)
   keygate uninstall
@@ -103,6 +108,61 @@ async function main(argv: string[]): Promise<void> {
 			return;
 		}
 	}
+	if (group === "voice") {
+		const flag = (f: string) => {
+			const i = argv.indexOf(`--${f}`);
+			return i >= 0 ? argv[i + 1] : undefined;
+		};
+		if (cmd === "add" && arg) {
+			const file = flag("file");
+			const lang = flag("lang");
+			const text = flag("text");
+			if (!file || !lang || !text)
+				fail("voice add needs --file, --lang and --text.");
+			const v = addVoice(config.stateDir, {
+				name: arg,
+				lang,
+				text,
+				source: file,
+				note: flag("note"),
+			});
+			console.log(
+				`${v.name}: stored (${v.lang}, sha256 ${v.sha256.slice(0, 12)})`,
+			);
+			return;
+		}
+		if (cmd === "list") {
+			for (const v of listVoices(config.stateDir))
+				console.log(
+					`${v.name.padEnd(20)} ${v.lang.padEnd(4)} ${v.addedAt}${v.note ? `  ${v.note}` : ""}`,
+				);
+			return;
+		}
+		if (cmd === "rm" && arg) {
+			console.log(
+				removeVoice(config.stateDir, arg)
+					? `${arg}: removed`
+					: `${arg}: not found`,
+			);
+			return;
+		}
+	}
+	if (group === "youtube" && cmd === "auth") {
+		const { getSecretValue } = await import("./secrets.ts");
+		const id = getSecretValue(config.stateDir, "youtube_client_id");
+		const secret = getSecretValue(config.stateDir, "youtube_client_secret");
+		if (!id || !secret)
+			fail(
+				"Set youtube_client_id and youtube_client_secret first (keygate secret set <name>).",
+			);
+		const { authorize } = await import("./providers/youtube.ts");
+		const refresh = await authorize(config.providers.youtube, id, secret, (s) =>
+			console.log(s),
+		);
+		setSecret(config.stateDir, "youtube_refresh_token", refresh);
+		console.log("youtube_refresh_token: stored");
+		return;
+	}
 	if (group === "doctor") {
 		const checks = await doctor(config);
 		const mark = { ok: "ok  ", warn: "warn", fail: "FAIL" } as const;
@@ -146,7 +206,10 @@ async function main(argv: string[]): Promise<void> {
 			repo: repoDir(),
 			stateDir: config.stateDir,
 			db: openDb(config.stateDir),
-			install: ["pnpm", "install", "--frozen-lockfile"],
+			install: [
+				["pnpm", "install", "--frozen-lockfile"],
+				["uv", "sync", "--frozen", "--project", "engines"],
+			],
 			checks: [
 				["pnpm", "check"],
 				["pnpm", "test"],
@@ -162,4 +225,8 @@ async function main(argv: string[]): Promise<void> {
 	fail(usage);
 }
 
-await main(process.argv.slice(2));
+try {
+	await main(process.argv.slice(2));
+} catch (err) {
+	fail(err instanceof Error ? err.message : String(err));
+}

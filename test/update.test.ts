@@ -75,7 +75,7 @@ function setup() {
 		repo: work,
 		stateDir,
 		db,
-		install: ["true"],
+		install: [["true"]],
 		checks: [["sh", "-c", "test ! -f broken"]],
 		restart: () => {
 			restarts++;

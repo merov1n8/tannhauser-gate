@@ -12,18 +12,49 @@ never inline file bytes.
 
 ## Providers
 
-| Provider    | Kind                                                  | Tools                                                                                                                                             |
-| ----------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ElevenLabs  | native (REST)                                         | `elevenlabs_text_to_speech`, `elevenlabs_text_to_sound_effects`, `elevenlabs_compose_music`, `elevenlabs_search_voices`, `elevenlabs_list_models` |
-| Meshy       | proxy (official `@meshy-ai/meshy-mcp-server`, pinned) | generation, post-processing, task status and download tools (`meshy_*`)                                                                           |
-| Ollama      | native, local, keyless                                | `ollama_generate`                                                                                                                                 |
-| Code review | native, drives the `codex` CLI                        | `openai_review`                                                                                                                                   |
+| Provider     | Kind                                                  | Tools                                                                                                                                             |
+| ------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local audio  | native, local (MLX on Apple Silicon)                  | `tts_speak`, `transcribe`, `voices_list`                                                                                                          |
+| Render       | native, local (HyperFrames, headless Chrome)          | `video_render`, `video_lint`                                                                                                                      |
+| ElevenLabs   | native (REST)                                         | `elevenlabs_text_to_speech`, `elevenlabs_text_to_sound_effects`, `elevenlabs_compose_music`, `elevenlabs_search_voices`, `elevenlabs_list_models` |
+| fal.ai       | native (queue REST)                                   | `fal_run`, `fal_model_info`                                                                                                                       |
+| OpenAI image | native, drives the `codex` CLI (ChatGPT plan)         | `openai_image`                                                                                                                                    |
+| Meshy        | proxy (official `@meshy-ai/meshy-mcp-server`, pinned) | generation, post-processing, task status and download tools (`meshy_*`)                                                                           |
+| YouTube      | native (Data API v3)                                  | `youtube_upload`                                                                                                                                  |
+| Ollama       | native, local, keyless                                | `ollama_generate`                                                                                                                                 |
+| Code review  | native, drives the `codex` CLI                        | `openai_review`                                                                                                                                   |
 
 Every gateway also serves `job_status` and `job_cancel`.
 
 - **Native** adapters call the provider's API directly.
 - **Proxy** adapters spawn the provider's own stdio MCP server with the key in
   its environment, expose an allow-listed subset of its tools, and forward calls.
+- Paid remote jobs (fal.ai, YouTube uploads, Meshy status polls) record the
+  provider's job or session id before polling, so a gateway restart resumes them.
+  A shutdown never cancels paid work at the provider; only `job_cancel` does.
+
+### Local audio
+
+A small Python service in `engines/` (uv project, `mlx-audio`, `mlx-whisper`)
+runs as a child process of the gateway on 127.0.0.1 with a per-run token.
+Models download to `<stateDir>/models` on first use; one TTS model stays loaded.
+
+- `tts_speak`: Qwen3-TTS 1.7B (English and 9 other languages, no Hungarian,
+  Apache-2.0) or Higgs TTS 3 4B (100+ languages including Hungarian). Higgs is
+  under a research and non-commercial license with a Creator Use Grant: monetized
+  content on your own channels is allowed if you credit Boson AI. Results from
+  Higgs carry the required attribution line.
+- `transcribe`: Whisper large-v3-turbo with word timestamps, written to JSON.
+- Voices for cloning are registered with `keygate voice add` and stored only in
+  `<stateDir>/voices` (0700, excluded from Time Machine). Tools refer to them by
+  name; file paths never leave the gateway. Clone only your own voice, or a voice
+  whose owner agreed in writing.
+
+Heavy local work (TTS, transcription, render, Ollama) waits for one shared GPU
+slot (`gpuSlots`, default 1) instead of running side by side; queued jobs show
+`waiting for gpu` and can be cancelled.
+
+### Code review
 
 `openai_review` runs `codex exec review` (uncommitted changes or against a base
 branch) under a codex permission profile that can read the repository and the
@@ -33,11 +64,23 @@ because it only blocks writes. Tools beyond the shell (connected-account apps,
 plugins, browser and computer use, sub-agents, hooks) are disabled for the
 review, and the user's codex config and exec rules are not loaded. Models are
 tried in order. On a quota or rate-limit failure the next model is tried once.
-Reviews always run as a task or job.
+Reviews always run as a task or job. `openai_image` uses the same locked-down
+session with only image generation enabled.
 
-A generic `local_tts_speak` adapter for a TTS server on localhost is included,
-disabled by default (`providers.localTts`: `enabled`, `url` (loopback only),
-`ext`, `extraBody`).
+### YouTube
+
+`youtube_upload` is private by default. Public and scheduled publishing are
+refused unless `providers.youtube.allowPublic` is `true`. The synthetic-media
+disclosure (`contains_synthetic_media`) is a required argument. Authorize once:
+
+```sh
+./bin/keygate secret set youtube_client_id      # OAuth client (Desktop app) from Google Cloud
+./bin/keygate secret set youtube_client_secret
+./bin/keygate youtube auth                       # opens a 127.0.0.1 callback; stores the refresh token
+```
+
+A generic `local_tts_speak` adapter for any TTS server on localhost is also
+included, disabled by default (`providers.localTts`).
 
 ## How long calls work
 
@@ -83,6 +126,8 @@ Requirements: macOS, Node 22.23+ (see `.node-version`), pnpm.
 
 ```sh
 pnpm install
+uv sync --frozen --project engines            # local audio engines (Apple Silicon)
+node_modules/.bin/hyperframes browser ensure  # headless Chrome for video_render
 
 ./bin/keygate token rotate          # prints the client token once; keep it
 ./bin/keygate secret set elevenlabs # reads the value from stdin
@@ -160,6 +205,9 @@ keygate secret list
 keygate token rotate
 keygate jobs list
 keygate jobs show <id>
+keygate voice add <name> --file <audio> --lang <en|hu> --text "<transcript>"
+keygate voice list | rm <name>
+keygate youtube auth
 keygate doctor
 keygate install [--no-update]
 keygate uninstall

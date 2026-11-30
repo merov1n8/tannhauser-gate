@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
@@ -8,6 +7,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { excludeFromBackup } from "./backup.ts";
 
 interface Entry {
 	value: string;
@@ -29,12 +29,8 @@ function write(stateDir: string, store: Store): void {
 	writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 });
 	chmodSync(tmp, 0o600);
 	renameSync(tmp, file);
-	// Keep secrets out of Time Machine. Sticky, path-independent exclusion.
-	try {
-		execFileSync("tmutil", ["addexclusion", file], { stdio: "ignore" });
-	} catch {
-		// tmutil missing or refused: the 0600 file is still valid.
-	}
+	// Keep secrets out of Time Machine.
+	excludeFromBackup(file);
 }
 
 /** CLI only. */
@@ -51,6 +47,14 @@ export function removeSecret(stateDir: string, name: string): boolean {
 	delete store[name];
 	write(stateDir, store);
 	return true;
+}
+
+/** CLI only: reads one value for a local OAuth exchange; never printed. */
+export function getSecretValue(
+	stateDir: string,
+	name: string,
+): string | undefined {
+	return read(stateDir)[name]?.value;
 }
 
 /** CLI only: never exposes a value, only the last 4 characters. */

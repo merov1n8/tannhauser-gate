@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { JobRow, JobStatus } from "./db.ts";
+import { GpuLock } from "./gpu.ts";
 import { log } from "./log.ts";
 import type { Adapter, CallContext, ToolDef } from "./providers/types.ts";
 import { redact } from "./redact.ts";
@@ -13,6 +14,8 @@ export class InputError extends Error {}
 export interface Limits {
 	maxConcurrentJobs: number;
 	maxJobsPerHour: number;
+	/** Heavy local jobs allowed on the GPU at once; the rest wait in line. */
+	gpuSlots?: number;
 }
 
 interface Running {
@@ -35,6 +38,7 @@ const errorResult = (text: string): CallToolResult => ({
 export class Engine {
 	private readonly running = new Map<string, Running>();
 	private closing = false;
+	private readonly gpu: GpuLock;
 	private readonly byTool = new Map<
 		string,
 		{ adapter: Adapter; def: ToolDef }
@@ -54,6 +58,7 @@ export class Engine {
 	) {
 		this.db = db;
 		this.limits = limits;
+		this.gpu = new GpuLock(limits.gpuSlots ?? 1);
 		this.secret = secret;
 		this.knownSecrets = knownSecrets;
 		for (const adapter of adapters) {
@@ -92,7 +97,8 @@ export class Engine {
 				now,
 			);
 
-		this.run(id, adapter, (ctx) => adapter.call(tool, args, ctx));
+		const gpu = entry.def.usesGpu ?? adapter.usesGpu ?? false;
+		this.run(id, adapter, (ctx) => adapter.call(tool, args, ctx), gpu);
 		return this.get(id) as JobRow;
 	}
 
@@ -134,7 +140,7 @@ export class Engine {
 			errorResult("Job was cancelled."),
 			"cancelled",
 		);
-		this.running.get(id)?.abort.abort();
+		this.running.get(id)?.abort.abort("cancel");
 		return this.get(id);
 	}
 
@@ -222,6 +228,7 @@ export class Engine {
 		id: string,
 		adapter: Adapter,
 		work: (ctx: CallContext) => Promise<CallToolResult>,
+		gpu = adapter.usesGpu ?? false,
 	): void {
 		const abort = new AbortController();
 		const ctx: CallContext = {
@@ -237,20 +244,26 @@ export class Engine {
 			},
 		};
 		const settled = (async () => {
+			let release: (() => void) | undefined;
 			try {
+				if (gpu) {
+					this.setMessage(id, "waiting for gpu");
+					release = await this.gpu.acquire(abort.signal);
+					this.setMessage(id, null);
+				}
 				const result = await work(ctx);
 				this.finish(id, result.isError ? "failed" : "completed", result, null);
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				this.finish(id, "failed", errorResult(message), "error");
 			} finally {
+				release?.();
 				this.running.delete(id);
 			}
 		})();
 		this.running.set(id, { abort, settled, adapterId: adapter.id });
 	}
 
-	/** First terminal write wins; later ones (e.g. after cancel) are ignored. */
 	/**
 	 * Daemon shutdown, after adapters were stopped: abort in-flight calls and
 	 * wait up to `graceMs` for them to settle. Successful results that land now
@@ -260,7 +273,7 @@ export class Engine {
 	async close(graceMs = 5000): Promise<void> {
 		this.closing = true;
 		const settled = [...this.running.values()].map((r) => {
-			r.abort.abort();
+			r.abort.abort("shutdown");
 			return r.settled;
 		});
 		let timer: NodeJS.Timeout | undefined;
@@ -273,6 +286,15 @@ export class Engine {
 		clearTimeout(timer);
 	}
 
+	private setMessage(id: string, message: string | null): void {
+		this.db
+			.prepare(
+				"UPDATE jobs SET status_message = ?, updated_at = ? WHERE id = ? AND status = 'working'",
+			)
+			.run(message, Date.now(), id);
+	}
+
+	/** First terminal write wins; later ones (e.g. after cancel) are ignored. */
 	private finish(
 		id: string,
 		status: JobStatus,

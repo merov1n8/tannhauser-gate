@@ -1,2 +1,5 @@
 node_modules/
 *.log
+Plans/
+engines/.venv/
+__pycache__/

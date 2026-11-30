@@ -4,7 +4,11 @@ import type {
 } from "@modelcontextprotocol/server";
 
 export interface CallContext {
-	/** Aborted on job_cancel / tasks/cancel. Not tied to the HTTP request. */
+	/**
+	 * Aborted with reason "cancel" (job_cancel / tasks/cancel) or "shutdown"
+	 * (gateway stopping). Only "cancel" should cancel paid work at the provider;
+	 * on "shutdown" the job is resumed after the restart. Not tied to the HTTP request.
+	 */
 	signal: AbortSignal;
 	jobId: string;
 	/** Resolves a secret inside the daemon at call time. */
@@ -24,13 +28,17 @@ export interface ToolDef {
 	ttlMs: number | null;
 	/** Overrides the gateway threshold; 0 = always a task/job. */
 	promoteAfterMs?: number;
+	/** Overrides the adapter's usesGpu for this tool. */
+	usesGpu?: boolean;
 }
 
 export interface Adapter {
 	id: string;
 	kind: "proxy" | "native";
-	/** Per-adapter concurrency cap (1 for local-model adapters). */
+	/** Per-adapter concurrency cap; calls beyond it are refused. */
 	maxConcurrent?: number;
+	/** Heavy local work: waits for the shared GPU lock instead of running alongside others. */
+	usesGpu?: boolean;
 	/** Async setup before tools() is read (proxy: spawn upstream, list its tools). */
 	start?(): Promise<void>;
 	stop?(): Promise<void>;

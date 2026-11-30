@@ -32,7 +32,7 @@ export function localTtsAdapter(
 	return {
 		id: "local-tts",
 		kind: "native",
-		maxConcurrent: 1,
+		usesGpu: true,
 		tools: () => [
 			{
 				name: "local_tts_speak",

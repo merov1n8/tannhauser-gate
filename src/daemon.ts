@@ -6,15 +6,21 @@ import { checkRequest, loadTokenHash } from "./auth.ts";
 import { type Config, loadConfig } from "./config.ts";
 import { openDb } from "./db.ts";
 import { Engine } from "./engine.ts";
+import { repoDir } from "./launchd.ts";
 import { log, setLogSecrets } from "./log.ts";
 import { buildServer } from "./mcp.ts";
 import { elevenlabsAdapter } from "./providers/elevenlabs.ts";
+import { falAdapter } from "./providers/fal.ts";
+import { localAudioAdapter, voicesAdapter } from "./providers/local-audio.ts";
 import { localTtsAdapter } from "./providers/local-tts.ts";
 import { meshySpec } from "./providers/meshy.ts";
 import { ollamaAdapter } from "./providers/ollama.ts";
+import { openaiImageAdapter } from "./providers/openai-image.ts";
 import { openaiReviewAdapter } from "./providers/openai-review.ts";
 import { proxyAdapter } from "./providers/proxy.ts";
+import { renderAdapter } from "./providers/render.ts";
 import type { Adapter } from "./providers/types.ts";
+import { youtubeAdapter } from "./providers/youtube.ts";
 import { SecretResolver } from "./secrets.ts";
 import { JobTaskStore, TasksExtension } from "./tasks.ts";
 
@@ -30,8 +36,17 @@ export function adaptersFor(
 	secrets: SecretResolver,
 ): Adapter[] {
 	const list: Adapter[] = [];
-	const { ollama, meshy, elevenlabs, openaiReview, localTts } =
-		config.providers;
+	const p = config.providers;
+	const {
+		ollama,
+		meshy,
+		elevenlabs,
+		openaiReview,
+		localTts,
+		localAudio,
+		render,
+		fal,
+	} = p;
 	const roots = () => config.allowedRoots;
 	const secret = (name: string) => secrets.get(name);
 	if (ollama.enabled) list.push(ollamaAdapter(ollama));
@@ -39,6 +54,15 @@ export function adaptersFor(
 	if (openaiReview.enabled)
 		list.push(openaiReviewAdapter(openaiReview, config.stateDir, roots));
 	if (localTts.enabled) list.push(localTtsAdapter(localTts, roots));
+	if (localAudio.enabled) {
+		list.push(localAudioAdapter(localAudio, config.stateDir, repoDir(), roots));
+		list.push(voicesAdapter(config.stateDir));
+	}
+	if (render.enabled) list.push(renderAdapter(repoDir(), roots));
+	if (fal.enabled) list.push(falAdapter(fal, roots));
+	if (p.openaiImage.enabled)
+		list.push(openaiImageAdapter(p.openaiImage, roots));
+	if (p.youtube.enabled) list.push(youtubeAdapter(p.youtube, roots));
 	if (meshy.enabled)
 		list.push(proxyAdapter(meshySpec(meshy, config.stateDir), roots, secret));
 	return list;
@@ -72,6 +96,7 @@ export async function startDaemon(
 		{
 			maxConcurrentJobs: config.maxConcurrentJobs,
 			maxJobsPerHour: config.maxJobsPerHour,
+			gpuSlots: config.gpuSlots,
 		},
 		(name) => secrets.get(name),
 		() => secrets.values(),

@@ -23,8 +23,8 @@ export interface UpdateOptions {
 	repo: string;
 	stateDir: string;
 	db: DatabaseSync;
-	/** Installs dependencies for the checked-out commit (also run on rollback). */
-	install: string[];
+	/** Install dependencies for the checked-out commit (also run on rollback). */
+	install: string[][];
 	/** Commands that must pass on the new commit before it goes live. */
 	checks: string[][];
 	restart(): void;
@@ -166,13 +166,13 @@ export async function update(o: UpdateOptions): Promise<Outcome> {
 		const rollback = (reason: string) => {
 			o.log(`rolling back to ${head.slice(0, 7)}: ${reason}`);
 			git("reset", "--hard", head);
-			sh(o.install); // back to the old dependencies
+			for (const cmd of o.install) sh(cmd); // back to the old dependencies
 			state.failed.push(target);
 		};
 
 		o.log(`updating ${head.slice(0, 7)} -> ${target.slice(0, 7)}`);
 		git("merge", "--ff-only", target);
-		for (const cmd of [o.install, ...o.checks]) {
+		for (const cmd of [...o.install, ...o.checks]) {
 			try {
 				sh(cmd);
 			} catch (err) {

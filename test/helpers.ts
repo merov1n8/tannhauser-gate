@@ -25,6 +25,7 @@ export function testConfig(
 		promoteAfterMs: 300,
 		maxConcurrentJobs: 4,
 		maxJobsPerHour: 0,
+		gpuSlots: 1,
 		allowedRoots: [],
 		providers: {
 			ollama: { enabled: false, url: "", defaultModel: "" },
@@ -39,6 +40,22 @@ export function testConfig(
 				readPaths: [],
 			},
 			localTts: { enabled: false, url: "", ext: "wav", extraBody: {} },
+			render: { enabled: false },
+			fal: { enabled: false, queueUrl: "", restUrl: "", schemaUrl: "" },
+			openaiImage: { enabled: false, command: "", model: "" },
+			youtube: {
+				enabled: false,
+				allowPublic: false,
+				authUrl: "",
+				tokenUrl: "",
+				uploadUrl: "",
+				thumbnailUrl: "",
+			},
+			localAudio: {
+				enabled: false,
+				uv: "uv",
+				models: { qwen3: "", higgs: "", whisper: "" },
+			},
 		},
 		...over,
 	};

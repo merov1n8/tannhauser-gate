@@ -1,0 +1,158 @@
+"""Local audio engines for keygate: TTS with voice cloning and transcription (MLX).
+
+Started by the keygate daemon as a child process. Listens on 127.0.0.1 only and
+requires the per-run token from KEYGATE_ENGINE_TOKEN on every request, so other
+local processes cannot make it write files. Paths are validated by the gateway
+before they reach this service.
+
+Endpoints (JSON in, JSON out):
+  GET  /health
+  POST /tts         {engine, model, items:[{text, out_path}], ref_audio?, ref_text?, lang?, seed?, temperature?}
+  POST /transcribe  {path, model, language?, word_timestamps}
+  POST /unload
+"""
+
+from __future__ import annotations
+
+import argparse
+import gc
+import hmac
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import numpy as np
+
+TOKEN = os.environ.get("KEYGATE_ENGINE_TOKEN", "")
+WORK = threading.Lock()  # one model job at a time; /health stays responsive
+
+# Qwen3-TTS takes full language names; anything else is passed through.
+QWEN_LANG = {"en": "english", "de": "german", "fr": "french", "it": "italian", "es": "spanish",
+             "pt": "portuguese", "ru": "russian", "ja": "japanese", "ko": "korean", "zh": "chinese"}
+
+_tts: dict[str, object] = {}  # at most one TTS model resident
+
+
+def load_tts(model_id: str):
+    if model_id not in _tts:
+        from mlx_audio.tts.utils import load_model
+
+        _tts.clear()
+        gc.collect()
+        _tts[model_id] = load_model(model_id)
+    return _tts[model_id]
+
+
+def tts(req: dict) -> dict:
+    from mlx_audio.audio_io import write as audio_write
+
+    model = load_tts(req["model"])
+    engine = req["engine"]
+    kwargs: dict = {}
+    if req.get("ref_audio"):
+        kwargs["ref_audio"] = req["ref_audio"]
+        if req.get("ref_text"):
+            kwargs["ref_text"] = req["ref_text"]
+    if engine == "qwen3" and req.get("lang"):
+        kwargs["lang_code"] = QWEN_LANG.get(req["lang"], req["lang"])
+    if req.get("seed") is not None and engine == "higgs":
+        kwargs["seed"] = req["seed"]
+    if req.get("temperature") is not None:
+        kwargs["temperature"] = req["temperature"]
+
+    out = []
+    for item in req["items"]:
+        started = time.time()
+        chunks, rate = [], None
+        for result in model.generate(text=item["text"], **kwargs):
+            chunks.append(np.array(result.audio))
+            rate = result.sample_rate
+        if not chunks:
+            raise RuntimeError("engine returned no audio")
+        audio = np.concatenate(chunks)
+        audio_write(item["out_path"], audio, rate)
+        out.append({
+            "path": item["out_path"],
+            "sample_rate": rate,
+            "duration_s": round(len(audio) / rate, 3),
+            "elapsed_s": round(time.time() - started, 2),
+        })
+    return {"items": out}
+
+
+def transcribe(req: dict) -> dict:
+    import mlx_whisper
+
+    opts = {"path_or_hf_repo": req["model"], "word_timestamps": bool(req.get("word_timestamps", True))}
+    if req.get("language"):
+        opts["language"] = req["language"]
+    r = mlx_whisper.transcribe(req["path"], **opts)
+    segments = [
+        {
+            "start": s["start"],
+            "end": s["end"],
+            "text": s["text"].strip(),
+            **({"words": [{"word": w["word"], "start": w["start"], "end": w["end"]} for w in s.get("words", [])]}
+               if opts["word_timestamps"] else {}),
+        }
+        for s in r["segments"]
+    ]
+    return {"text": r["text"].strip(), "language": r.get("language"), "segments": segments}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):  # quiet; the gateway logs outcomes
+        pass
+
+    def _reply(self, status: int, body: dict) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _authorized(self) -> bool:
+        if self.headers.get("origin") is not None:
+            return False
+        given = self.headers.get("authorization", "")
+        return bool(TOKEN) and hmac.compare_digest(given, f"Bearer {TOKEN}")
+
+    def do_GET(self):
+        if not self._authorized():
+            return self._reply(401, {"error": "unauthorized"})
+        if self.path == "/health":
+            return self._reply(200, {"ok": True, "loaded": list(_tts)})
+        self._reply(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._reply(401, {"error": "unauthorized"})
+        routes = {"/tts": tts, "/transcribe": transcribe, "/unload": lambda _r: (_tts.clear(), gc.collect(), {"ok": True})[-1]}
+        fn = routes.get(self.path)
+        if fn is None:
+            return self._reply(404, {"error": "not found"})
+        try:
+            req = json.loads(self.rfile.read(int(self.headers.get("content-length", "0"))) or b"{}")
+            with WORK:
+                self._reply(200, fn(req))
+        except Exception as e:  # reported to the gateway, which redacts and stores it
+            self._reply(500, {"error": f"{type(e).__name__}: {e}"})
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--port", type=int, required=True)
+    args = p.parse_args()
+    if not TOKEN:
+        sys.exit("KEYGATE_ENGINE_TOKEN is required")
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"keygate engines listening on 127.0.0.1:{args.port}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

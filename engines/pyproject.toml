@@ -1,0 +1,12 @@
+[project]
+name = "keygate-engines"
+version = "0.1.0"
+description = "Local audio engines for keygate: TTS with voice cloning and transcription, on Apple Silicon (MLX)."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mlx-audio==0.6.8",
+    "mlx-whisper==0.4.3",
+]
+
+[tool.uv]
+package = false

@@ -18,7 +18,7 @@ export function ollamaAdapter(config: OllamaConfig): Adapter {
 	return {
 		id: "ollama",
 		kind: "native",
-		maxConcurrent: 1,
+		usesGpu: true,
 		tools: () => [
 			{
 				name: "ollama_generate",
