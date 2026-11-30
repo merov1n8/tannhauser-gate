@@ -127,6 +127,26 @@ UI on `127.0.0.1:7412`. From another machine, open an SSH tunnel first
 - **Projects**: the report projects and their Google property ids.
 - **Status**: recent jobs (with cancel) and the available tools.
 
+Over Tailscale (only your own devices, no tunnel): on the gateway machine run
+`tailscale serve --bg 7412`, then in `config.json`:
+
+```json
+{
+	"ui": {
+		"allowedHosts": ["mini.tail1234.ts.net"],
+		"tailscaleLogins": ["you@github"],
+		"sessionDays": 30
+	}
+}
+```
+
+`allowedHosts` accepts that name (HTTPS only; cookies get `Secure`).
+`tailscaleLogins` lets the listed accounts in without a login link, using the
+`Tailscale-User-Login` header that `tailscale serve` sets after stripping any
+client-sent copy; it is never trusted on a direct 127.0.0.1 request. Restrict
+the machine to your own account with a Tailscale grant. Sessions are stored
+hashed and survive restarts (`sessionDays`, sliding).
+
 The session cookie is HttpOnly and SameSite=Strict; every request checks Host,
 every write also checks Origin, and the page runs under a strict
 Content-Security-Policy. Audio is written to `ui.outputDir` (default

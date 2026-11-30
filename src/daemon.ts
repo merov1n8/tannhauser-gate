@@ -158,6 +158,9 @@ export async function startDaemon(
 				stateDir: config.stateDir,
 				port: config.ui.port,
 				allowedRoots: () => config.allowedRoots,
+				allowedHosts: config.ui.allowedHosts,
+				sessionDays: config.ui.sessionDays,
+				tailscaleLogins: config.ui.tailscaleLogins,
 				outputDir: () =>
 					config.ui.outputDir ??
 					join(config.allowedRoots[0] ?? config.stateDir, "keygate-ui"),

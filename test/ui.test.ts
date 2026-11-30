@@ -2,6 +2,7 @@ import { chmodSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Config } from "../src/config.ts";
 import { localAudioAdapter } from "../src/providers/local-audio.ts";
 import { issueLogin } from "../src/ui/server.ts";
 import { addVoice } from "../src/voices.ts";
@@ -60,11 +61,11 @@ function http(
 	});
 }
 
-async function setup() {
+async function setup(ui: Partial<Config["ui"]> = {}, stateDir?: string) {
 	const root = tmp("ui-root");
-	const cfg = testConfig(undefined, {
+	const cfg = testConfig(stateDir, {
 		allowedRoots: [root],
-		ui: { enabled: true, port: 0 },
+		ui: { enabled: true, port: 0, ...ui },
 	});
 	const bin = tmp("ui-bin");
 	const uv = join(bin, "uv");
@@ -244,5 +245,72 @@ describe("web UI", () => {
 		expect(JSON.stringify(h?.daemon.engine.list())).not.toContain(
 			"Sentence number",
 		); // never stored
+	});
+
+	it("keeps a login across a daemon restart", async () => {
+		const t = await setup({ sessionDays: 30 });
+		expect(String(t.login.headers["set-cookie"])).toMatch(/Max-Age=2592000/);
+		await h?.close();
+		h = undefined;
+		const again = await setup({ sessionDays: 30 }, t.stateDir);
+		const r = await http(again.port, "/api/status", {
+			headers: { cookie: t.cookie },
+		});
+		expect(r.status).toBe(200);
+	});
+
+	it("accepts a proxied tailnet host over HTTPS only", async () => {
+		const name = "mini.tail1234.ts.net";
+		const t = await setup({ allowedHosts: [name] });
+		const login = await http(t.port, `/login?t=${issueLogin(t.stateDir)}`, {
+			headers: { host: name },
+		});
+		expect(String(login.headers["set-cookie"])).toMatch(/; Secure/);
+		const cookie = String(login.headers["set-cookie"]).split(";")[0];
+		expect(
+			(await http(t.port, "/api/status", { headers: { host: name, cookie } }))
+				.status,
+		).toBe(200);
+		const put = (origin: string) =>
+			http(t.port, "/api/projects/p", {
+				method: "PUT",
+				body: { ga4: "123456789" },
+				headers: { host: name, cookie, origin },
+			});
+		expect((await put(`https://${name}`)).status).toBe(200);
+		expect((await put(`http://${name}`)).status).toBe(403);
+		expect(
+			(
+				await http(t.port, "/api/status", {
+					headers: { host: "other.tail1234.ts.net", cookie },
+				})
+			).status,
+		).toBe(403);
+	});
+
+	it("lets listed Tailscale logins in through the proxied host only", async () => {
+		const name = "mini.tail1234.ts.net";
+		const t = await setup({
+			allowedHosts: [name],
+			tailscaleLogins: ["Owner@GitHub"],
+		});
+		const as = (login: string, host = name) =>
+			http(t.port, "/api/status", {
+				headers: { host, "tailscale-user-login": login },
+			});
+		expect((await as("owner@github")).status).toBe(200);
+		expect((await as("=?utf-8?q?owner@github?=")).status).toBe(200); // RFC 2047 form
+		expect((await as("someone@github")).status).toBe(401); // not on the list
+		expect((await as("owner@github", `127.0.0.1:${t.port}`)).status).toBe(401); // never trusted on a direct request
+		const write = await http(t.port, "/api/projects/p", {
+			method: "PUT",
+			body: { ga4: "123456789" },
+			headers: {
+				host: name,
+				"tailscale-user-login": "owner@github",
+				origin: "https://evil.example",
+			},
+		});
+		expect(write.status).toBe(403); // cross-origin writes stay blocked
 	});
 });

@@ -1,9 +1,12 @@
 /**
  * Local web UI: status, quick read-aloud, voice lab, report projects.
- * Listens on 127.0.0.1 only (reach it from another machine over an SSH
- * tunnel). Login is a one-time link from `keygate ui`, exchanged for an
- * HttpOnly SameSite=Strict session cookie. Every request checks Host; every
- * state-changing request also requires an Origin equal to the UI's own origin.
+ * Listens on 127.0.0.1 only. Reach it from another machine over an SSH tunnel,
+ * or over HTTPS through `tailscale serve` (ui.allowedHosts). Login is a
+ * one-time link from `keygate ui`, exchanged for an HttpOnly SameSite=Strict
+ * session cookie that survives restarts; through tailscale serve, listed
+ * Tailscale logins (ui.tailscaleLogins) are let in by the identity header.
+ * Every request checks Host; every state-changing request also requires an
+ * Origin equal to the UI's own origin.
  * Work is started through the job engine, so limits, audit and the GPU lock apply.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -36,7 +39,8 @@ import {
 import { addVoice, listVoices, removeVoice, updateVoice } from "../voices.ts";
 
 const LOGIN_FILE = "ui-login.json";
-const SESSION_TTL = 12 * 3_600_000;
+const SESSIONS_FILE = "ui-sessions.json";
+const DAY = 24 * 3_600_000;
 const UI_TOOLS = new Set(["tts_speak", "tts_read"]);
 const AUDIO: Record<string, string> = {
 	".wav": "audio/wav",
@@ -80,10 +84,77 @@ function redeemLogin(stateDir: string, token: string): boolean {
 	return Date.now() < exp && a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Login sessions that survive a daemon restart: only sha256(session id) and the
+ * expiry are stored (0600). Sliding expiry: each use extends a session, written
+ * back at most once an hour.
+ */
+class SessionStore {
+	private readonly file: string;
+	private readonly ttl: number;
+	private sessions: Record<string, number>;
+
+	constructor(stateDir: string, days: number) {
+		this.file = join(stateDir, SESSIONS_FILE);
+		this.ttl = Math.max(1, days) * DAY;
+		this.sessions = existsSync(this.file)
+			? (JSON.parse(readFileSync(this.file, "utf8")) as Record<string, number>)
+			: {};
+	}
+
+	get maxAgeS(): number {
+		return Math.round(this.ttl / 1000);
+	}
+
+	create(): string {
+		const id = randomBytes(32).toString("base64url");
+		this.sessions[sha(id)] = Date.now() + this.ttl;
+		this.save();
+		return id;
+	}
+
+	valid(id: string): boolean {
+		const key = sha(id);
+		const exp = this.sessions[key];
+		if (!exp || exp < Date.now()) return false;
+		const next = Date.now() + this.ttl;
+		if (next - exp > 3_600_000) {
+			this.sessions[key] = next;
+			this.save();
+		}
+		return true;
+	}
+
+	private save(): void {
+		const now = Date.now();
+		for (const [k, exp] of Object.entries(this.sessions))
+			if (exp < now) delete this.sessions[k];
+		writeFileSync(this.file, JSON.stringify(this.sessions), { mode: 0o600 });
+	}
+}
+
+/** Decodes an RFC 2047 Q-encoded word (=?UTF-8?q?...?=), as Tailscale uses for non-ASCII values. */
+function decodeQ(v: string): string {
+	const m = /^=\?utf-8\?q\?(.*)\?=$/i.exec(v.trim());
+	if (!m) return v.trim();
+	const bytes = m[1]
+		.replace(/_/g, " ")
+		.replace(/=([0-9A-F]{2})/gi, (_, h: string) =>
+			String.fromCharCode(Number.parseInt(h, 16)),
+		);
+	return Buffer.from(bytes, "latin1").toString("utf8");
+}
+
 export interface UiOptions {
 	engine: Engine;
 	stateDir: string;
 	port: number;
+	/** Extra Host names served over HTTPS by a local reverse proxy (e.g. `tailscale serve`). */
+	allowedHosts?: string[];
+	/** Session lifetime in days (sliding). */
+	sessionDays?: number;
+	/** Tailscale logins (e.g. "you@github") allowed in without a login link, via a proxied host only. */
+	tailscaleLogins?: string[];
 	allowedRoots: () => string[];
 	/** Where UI-started audio goes; must sit under an allowed root. */
 	outputDir: () => string;
@@ -92,7 +163,8 @@ export interface UiOptions {
 export async function startUi(
 	o: UiOptions,
 ): Promise<{ server: Server; port: number }> {
-	const sessions = new Map<string, number>();
+	const sessions = new SessionStore(o.stateDir, o.sessionDays ?? 1);
+	const proxied = new Set(o.allowedHosts ?? []);
 	const dir = import.meta.dirname;
 	let port = o.port;
 
@@ -123,14 +195,32 @@ export async function startUi(
 		}
 	};
 
+	const trustedLogins = new Set(
+		(o.tailscaleLogins ?? []).map((l) => l.toLowerCase()),
+	);
+
+	/**
+	 * Tailscale identity login. `tailscale serve` strips any client-sent
+	 * Tailscale-User-* headers and sets its own for tailnet users (not tagged
+	 * devices); this is only consulted for a proxied host, never for a direct
+	 * 127.0.0.1 request, and only for logins listed in ui.tailscaleLogins.
+	 */
+	const tailscaleUser = (req: IncomingMessage): string | undefined => {
+		if (!trustedLogins.size) return undefined;
+		const raw = req.headers["tailscale-user-login"];
+		if (typeof raw !== "string" || !raw) return undefined;
+		const login = decodeQ(raw).toLowerCase();
+		return trustedLogins.has(login) ? login : undefined;
+	};
+
+	const cookie = (id: string, secure: boolean) =>
+		`kg_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${sessions.maxAgeS}${secure ? "; Secure" : ""}`;
+
 	const session = (req: IncomingMessage) => {
 		const id = /(?:^|;\s*)kg_session=([\w-]+)/.exec(
 			req.headers.cookie ?? "",
 		)?.[1];
-		const exp = id ? sessions.get(id) : undefined;
-		if (!id || !exp || exp < Date.now()) return false;
-		sessions.set(id, Date.now() + SESSION_TTL);
-		return true;
+		return id ? sessions.valid(id) : false;
 	};
 
 	const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
@@ -296,13 +386,12 @@ export async function startUi(
 		);
 		res.setHeader("x-content-type-options", "nosniff");
 		res.setHeader("referrer-policy", "no-referrer");
-		const origin = `http://${req.headers.host}`;
-		if (
-			req.headers.host !== `127.0.0.1:${port}` &&
-			req.headers.host !== `localhost:${port}`
-		) {
+		const host = req.headers.host ?? "";
+		const local = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+		// A proxied host (tailscale serve) is reached over HTTPS; locally it is plain HTTP.
+		if (!local && !proxied.has(host))
 			return res.writeHead(403).end("Forbidden");
-		}
+		const origin = local ? `http://${host}` : `https://${host}`;
 		const url = new URL(req.url ?? "/", origin);
 		const writes = req.method !== "GET" && req.method !== "HEAD";
 		if (writes && req.headers.origin !== origin)
@@ -317,16 +406,14 @@ export async function startUi(
 							"This login link is invalid or used. Run `keygate ui` for a new one.",
 						);
 				}
-				const id = randomBytes(32).toString("base64url");
-				sessions.set(id, Date.now() + SESSION_TTL);
 				return res
 					.writeHead(303, {
 						location: "/",
-						"set-cookie": `kg_session=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL / 1000}`,
+						"set-cookie": cookie(sessions.create(), !local),
 					})
 					.end();
 			}
-			if (!session(req)) {
+			if (!session(req) && !(!local && tailscaleUser(req))) {
 				return res
 					.writeHead(401, { "content-type": "text/plain" })
 					.end("Not logged in. Run `keygate ui` and open the printed link.");

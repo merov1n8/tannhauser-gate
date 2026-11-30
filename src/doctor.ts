@@ -260,6 +260,38 @@ export async function doctor(config: Config): Promise<Check[]> {
 		);
 	}
 
+	if (config.ui.enabled && config.ui.allowedHosts?.length) {
+		// The macOS app ships its CLI inside the bundle; the open-source build puts it on PATH.
+		const cli = run("/bin/sh", [
+			"-c",
+			"command -v tailscale || ls /Applications/Tailscale.app/Contents/MacOS/Tailscale",
+		]);
+		const status = cli
+			? run(cli.split("\n")[0], ["serve", "status"])
+			: undefined;
+		const target = `127.0.0.1:${config.ui.port}`;
+		if (!cli) add("warn", "tailscale serve", "tailscale CLI not found");
+		else if (!status?.includes(target))
+			add(
+				"warn",
+				"tailscale serve",
+				`no serve entry for ${target} (tailscale serve --bg ${config.ui.port})`,
+			);
+		else
+			add(
+				"ok",
+				"tailscale serve",
+				`serving ${target} on ${config.ui.allowedHosts.join(", ")}`,
+			);
+		add(
+			config.ui.tailscaleLogins?.length ? "ok" : "warn",
+			"tailscale login",
+			config.ui.tailscaleLogins?.length
+				? `identity login for ${config.ui.tailscaleLogins.join(", ")}`
+				: "no ui.tailscaleLogins: login links only",
+		);
+	}
+
 	// Service
 	const r = await reachable(`http://127.0.0.1:${config.port}/mcp`, {
 		method: "POST",
