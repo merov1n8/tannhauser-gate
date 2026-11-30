@@ -69,9 +69,11 @@ describe("local audio adapter", () => {
 		const out = JSON.parse(textOf(r));
 		expect(out.engine).toBe("higgs");
 		expect(out.attribution).toMatch(/Boson AI's Higgs Audio/);
-		expect(readFileSync(join(root, "out", "szia.wav"), "utf8")).toBe(
-			"RIFFfake",
-		);
+		expect(
+			readFileSync(join(root, "out", "szia.wav"))
+				.subarray(0, 4)
+				.toString(),
+		).toBe("RIFF");
 		const req = requests().at(-1) as {
 			model: string;
 			ref_audio: string;
@@ -165,5 +167,29 @@ describe("local audio adapter", () => {
 			textOf(await client.callTool({ name: "voices_list", arguments: {} })),
 		);
 		expect(v).toEqual([{ name: "me-hu", lang: "hu" }]);
+	});
+
+	it("tts_read turns a long text into one mp3 and removes the parts", async () => {
+		const { root, client, requests } = await setup();
+		const text =
+			"First sentence. Second sentence! " +
+			"A longer one, with commas, that goes on. ".repeat(20);
+		const r = await client.callTool({
+			name: "tts_read",
+			arguments: {
+				text,
+				lang: "en",
+				output_dir: join(root, "read"),
+				file_name: "long",
+			},
+		});
+		const out = JSON.parse(textOf(r));
+		expect(out.path).toBe(join(root, "read", "long.mp3"));
+		expect(out.chunks).toBeGreaterThan(1);
+		expect(existsSync(out.path)).toBe(true);
+		const { readdirSync } = await import("node:fs");
+		expect(readdirSync(join(root, "read"))).toEqual(["long.mp3"]); // no leftover parts
+		const last = requests().at(-1) as { items: unknown[] };
+		expect(last.items.length).toBe(out.chunks);
 	});
 });

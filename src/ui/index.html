@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>keygate</title>
+	<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+	<header>
+		<strong>keygate</strong>
+		<nav>
+			<button type="button" data-tab="read" class="active">Read aloud</button>
+			<button type="button" data-tab="lab">Voice lab</button>
+			<button type="button" data-tab="projects">Projects</button>
+			<button type="button" data-tab="status">Status</button>
+		</nav>
+	</header>
+
+	<main>
+		<section id="read" class="tab active">
+			<h2>Read aloud</h2>
+			<p class="hint">Paste any text; it is split into sentences, spoken in the chosen voice and joined into one file.</p>
+			<textarea id="read-text" rows="12" placeholder="Text to read…"></textarea>
+			<div class="row">
+				<label>Voice <select id="read-voice"></select></label>
+				<label>Language <select id="read-lang"><option>en</option><option>hu</option><option>de</option><option>fr</option><option>es</option><option>it</option></select></label>
+				<label>Engine <select id="read-engine"><option value="">auto</option><option>qwen3</option><option>higgs</option></select></label>
+				<label>Speed <input id="read-speed" type="number" min="0.7" max="1.5" step="0.01" placeholder="voice default" /></label>
+				<label>Format <select id="read-format"><option>mp3</option><option>wav</option></select></label>
+				<label>File name <input id="read-name" placeholder="optional" pattern="[\w.-]+" /></label>
+			</div>
+			<button type="button" id="read-go" class="primary">Generate</button>
+			<div id="read-out" class="out"></div>
+		</section>
+
+		<section id="lab" class="tab">
+			<h2>Voice lab</h2>
+			<div class="split">
+				<div>
+					<table id="voices"><thead><tr><th>Voice</th><th>Lang</th><th>Speed</th><th>Temp.</th><th>Note</th></tr></thead><tbody></tbody></table>
+					<details>
+						<summary>Add a voice</summary>
+						<p class="hint">A clean 10–30 s recording under an allowed folder, with its exact transcript. Clone only your own voice or one you have written consent for.</p>
+						<div class="col">
+							<input id="nv-name" placeholder="name (a-z, 0-9, -, _)" />
+							<select id="nv-lang"><option>en</option><option>hu</option></select>
+							<input id="nv-path" placeholder="/path/under/an/allowed/root/sample.wav" />
+							<textarea id="nv-text" rows="3" placeholder="Exact transcript of the recording"></textarea>
+							<input id="nv-note" placeholder="note (optional)" />
+							<button type="button" id="nv-add">Add voice</button>
+						</div>
+					</details>
+				</div>
+				<div id="tune" class="card hidden">
+					<h3 id="tune-name">Voice</h3>
+					<textarea id="tune-text" rows="4"></textarea>
+					<label>Speed <span id="tune-speed-v"></span><input id="tune-speed" type="range" min="0.7" max="1.5" step="0.01" /></label>
+					<label>Temperature <span id="tune-temp-v"></span><input id="tune-temp" type="range" min="0" max="2" step="0.05" /></label>
+					<label><input id="tune-temp-default" type="checkbox" /> engine default temperature</label>
+					<div class="row">
+						<label>Engine <select id="tune-engine"><option value="">auto</option><option>qwen3</option><option>higgs</option></select></label>
+						<label>Seed <input id="tune-seed" type="number" placeholder="random" /></label>
+					</div>
+					<div class="row">
+						<button type="button" id="tune-try" class="primary">Try</button>
+						<button type="button" id="tune-save">Save as voice defaults</button>
+						<button type="button" id="tune-delete" class="danger">Delete voice</button>
+					</div>
+					<div id="tune-out" class="out"></div>
+				</div>
+			</div>
+		</section>
+
+		<section id="projects" class="tab">
+			<h2>Report projects</h2>
+			<p class="hint">Each project lists the Google properties its reports may read.</p>
+			<table id="proj"><thead><tr><th>Project</th><th>GA4</th><th>Search Console</th><th>AdMob</th><th>Ads</th><th>Note</th></tr></thead><tbody></tbody></table>
+			<div class="col card">
+				<input id="pj-name" placeholder="project name" />
+				<input id="pj-ga4" placeholder="GA4 property id (digits)" />
+				<input id="pj-gsc" placeholder="sc-domain:example.com or https://example.com/" />
+				<input id="pj-admob" placeholder="pub-1234567890123456" />
+				<input id="pj-ads" placeholder="Ads customer id (10 digits)" />
+				<input id="pj-ads-login" placeholder="Ads manager id (optional)" />
+				<input id="pj-note" placeholder="note (optional)" />
+				<div class="row"><button type="button" id="pj-save" class="primary">Save</button><button type="button" id="pj-delete" class="danger">Delete</button></div>
+			</div>
+		</section>
+
+		<section id="status" class="tab">
+			<h2>Status</h2>
+			<p id="st-roots" class="hint"></p>
+			<table id="jobs"><thead><tr><th>Started</th><th>Tool</th><th>Status</th><th>Message</th><th></th></tr></thead><tbody></tbody></table>
+			<details><summary>Tools</summary><p id="st-tools" class="mono"></p></details>
+		</section>
+	</main>
+	<div id="toast"></div>
+	<script src="/app.js"></script>
+</body>
+</html>

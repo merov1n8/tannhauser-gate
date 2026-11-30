@@ -23,6 +23,8 @@ export interface Config {
 	/** Heavy local jobs on the GPU at once (TTS, transcription, render, Ollama). */
 	gpuSlots: number;
 	allowedRoots: string[];
+	/** Local web UI on 127.0.0.1; outputDir defaults to <first allowed root>/keygate-ui. */
+	ui: { enabled: boolean; port: number; outputDir?: string };
 	providers: {
 		ollama: { enabled: boolean; url: string; defaultModel: string };
 		meshy: MeshyConfig;
@@ -54,6 +56,7 @@ const defaults = (dir: string): Config => ({
 	gpuSlots: 1,
 	// Machine-specific: set in <stateDir>/config.json, never in the repo.
 	allowedRoots: [],
+	ui: { enabled: true, port: 7412 },
 	providers: {
 		ollama: {
 			enabled: true,
@@ -130,6 +133,7 @@ export function loadConfig(dir = stateDir()): Config {
 		...base,
 		...user,
 		stateDir: dir,
+		ui: { ...base.ui, ...user.ui },
 		providers: {
 			ollama: { ...base.providers.ollama, ...user.providers?.ollama },
 			meshy: { ...base.providers.meshy, ...user.providers?.meshy },

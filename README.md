@@ -44,7 +44,14 @@ Models download to `<stateDir>/models` on first use; one TTS model stays loaded.
   under a research and non-commercial license with a Creator Use Grant: monetized
   content on your own channels is allowed if you credit Boson AI. Results from
   Higgs carry the required attribution line.
+- `tts_read`: a long text into one mp3/wav: split into sentences, spoken, joined
+  with short pauses.
+- Each generated piece is capped at roughly twice normal speech length; a piece
+  that runs on is regenerated once, and anything still suspicious (too long or
+  too short for its text) is reported as a `warning` in the result.
 - `transcribe`: Whisper large-v3-turbo with word timestamps, written to JSON.
+  Leading silence is skipped before transcription; timestamps stay relative to
+  the original file.
 - Voices for cloning are registered with `keygate voice add` and stored only in
   `<stateDir>/voices` (0700, excluded from Time Machine). Tools refer to them by
   name; file paths never leave the gateway. Clone only your own voice, or a voice
@@ -100,6 +107,24 @@ Only GAQL `SELECT` queries are accepted. Publish the OAuth consent screen to
 
 A generic `local_tts_speak` adapter for any TTS server on localhost is also
 included, disabled by default (`providers.localTts`).
+
+## Web UI
+
+`keygate ui` prints a one-time login link (valid 10 minutes) for the local web
+UI on `127.0.0.1:7412`. From another machine, open an SSH tunnel first
+(`ssh -N -L 7412:127.0.0.1:7412 <user>@<host>`). Pages:
+
+- **Read aloud**: paste any text, pick a voice, get one audio file to play or download.
+- **Voice lab**: try a voice with tempo, temperature and seed, save the values
+  as the voice's defaults, add or delete voices.
+- **Projects**: the report projects and their Google property ids.
+- **Status**: recent jobs (with cancel) and the available tools.
+
+The session cookie is HttpOnly and SameSite=Strict; every request checks Host,
+every write also checks Origin, and the page runs under a strict
+Content-Security-Policy. Audio is written to `ui.outputDir` (default
+`<first allowed root>/keygate-ui`), and only files under the allowed roots are
+served.
 
 ## How long calls work
 
@@ -227,6 +252,7 @@ keygate jobs show <id>
 keygate voice add <name> --file <audio> --lang <en|hu> --text "<transcript>"
 keygate voice list | rm <name>
 keygate voice set <name> [--speed 1.05] [--temperature 0.8]
+keygate ui
 keygate youtube auth
 keygate google auth
 keygate project set <name> [--ga4 ..] [--gsc ..] [--admob ..] [--ads ..] [--ads-login ..]

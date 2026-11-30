@@ -27,6 +27,7 @@ export function testConfig(
 		maxJobsPerHour: 0,
 		gpuSlots: 1,
 		allowedRoots: [],
+		ui: { enabled: false, port: 0 },
 		providers: {
 			ollama: { enabled: false, url: "", defaultModel: "" },
 			meshy: { enabled: false, command: "", args: [] },

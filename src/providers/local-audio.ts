@@ -1,7 +1,8 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { link, mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { basename, extname, join } from "node:path";
 import { promisify } from "node:util";
@@ -52,6 +53,67 @@ async function retime(file: string, speed: number): Promise<void> {
 		out,
 	]);
 	await rename(out, file);
+}
+
+/** Splits long text into sentence-aligned chunks of at most `max` characters. */
+export function chunkText(text: string, max = 350): string[] {
+	const sentences = text
+		.replace(/\r/g, "")
+		.split(/(?<=[.!?…])\s+|\n{2,}|\n/)
+		.map((s) => s.trim())
+		.filter(Boolean);
+	const chunks: string[] = [];
+	let cur = "";
+	for (const s of sentences) {
+		if (cur && `${cur} ${s}`.length > max) {
+			chunks.push(cur);
+			cur = "";
+		}
+		if (s.length > max) {
+			// A very long sentence: break at commas, then hard-wrap at spaces.
+			for (const part of s.split(/(?<=,)\s+/)) {
+				if (cur && `${cur} ${part}`.length > max) {
+					chunks.push(cur);
+					cur = "";
+				}
+				let rest = part;
+				while (rest.length > max) {
+					const cut =
+						rest.lastIndexOf(" ", max) > 0 ? rest.lastIndexOf(" ", max) : max;
+					chunks.push(rest.slice(0, cut).trim());
+					rest = rest.slice(cut).trim();
+				}
+				cur = cur ? `${cur} ${rest}` : rest;
+			}
+		} else cur = cur ? `${cur} ${s}` : s;
+	}
+	if (cur) chunks.push(cur);
+	return chunks;
+}
+
+/** Joins audio files with a short pause after each, into wav or mp3. */
+async function concatAudio(
+	parts: string[],
+	out: string,
+	pauseS: number,
+): Promise<void> {
+	const inputs = parts.flatMap((p) => ["-i", p]);
+	const pads = parts
+		.map((_, i) => `[${i}:a]aresample=24000,apad=pad_dur=${pauseS}[a${i}]`)
+		.join(";");
+	const joined = `${parts.map((_, i) => `[a${i}]`).join("")}concat=n=${parts.length}:v=0:a=1[out]`;
+	await run("ffmpeg", [
+		"-hide_banner",
+		"-loglevel",
+		"error",
+		"-y",
+		...inputs,
+		"-filter_complex",
+		`${pads};${joined}`,
+		"-map",
+		"[out]",
+		out,
+	]);
 }
 
 const freePort = () =>
@@ -151,17 +213,42 @@ export function localAudioAdapter(
 			});
 		}
 		const { url, token } = await base;
-		const r = await fetch(`${url}${path}`, {
-			method: "POST",
-			headers: {
-				authorization: `Bearer ${token}`,
-				"content-type": "application/json",
-			},
-			body: JSON.stringify(body),
-			signal,
+		// node:http, not fetch: fetch gives up after 300 s without response
+		// headers, and a long read-aloud can take far longer than that.
+		const payload = JSON.stringify(body);
+		const { status, text } = await new Promise<{
+			status: number;
+			text: string;
+		}>((resolve, reject) => {
+			const req = httpRequest(
+				`${url}${path}`,
+				{
+					method: "POST",
+					signal,
+					headers: {
+						authorization: `Bearer ${token}`,
+						"content-type": "application/json",
+						"content-length": Buffer.byteLength(payload),
+					},
+				},
+				(res) => {
+					let data = "";
+					res.setEncoding("utf8");
+					res.on("data", (c: string) => {
+						data += c;
+					});
+					res.on("end", () =>
+						resolve({ status: res.statusCode ?? 0, text: data }),
+					);
+					res.on("error", reject);
+				},
+			);
+			req.on("error", reject);
+			req.end(payload);
 		});
-		const out = (await r.json()) as Record<string, unknown>;
-		if (!r.ok) throw new Error(`audio engine: ${out.error ?? r.status}`);
+		const out = JSON.parse(text || "{}") as Record<string, unknown>;
+		if (status < 200 || status >= 300)
+			throw new Error(`audio engine: ${out.error ?? status}`);
 		return out;
 	};
 
@@ -213,7 +300,12 @@ export function localAudioAdapter(
 			},
 			ctx.signal,
 		)) as {
-			items: { duration_s: number; elapsed_s: number; sample_rate: number }[];
+			items: {
+				duration_s: number;
+				elapsed_s: number;
+				sample_rate: number;
+				warning?: string;
+			}[];
 		};
 		const files = [];
 		for (const [i, it] of items.entries()) {
@@ -227,6 +319,7 @@ export function localAudioAdapter(
 				path: it.file,
 				duration_s: Math.round((out.items[i].duration_s / speed) * 1000) / 1000,
 				elapsed_s: out.items[i].elapsed_s,
+				...(out.items[i].warning ? { warning: out.items[i].warning } : {}),
 			});
 		}
 		const meta = {
@@ -248,6 +341,83 @@ export function localAudioAdapter(
 		return {
 			content: [{ type: "text" as const, text: JSON.stringify(meta, null, 2) }],
 		};
+	}
+
+	/** Long text to one audio file: chunk, speak each chunk, join with short pauses. */
+	async function read(args: Record<string, unknown>, ctx: CallContext) {
+		const dir = outDir(args.output_dir);
+		await mkdir(dir, { recursive: true });
+		const format = (args.format as string | undefined) ?? "mp3";
+		const file = join(
+			dir,
+			`${(args.file_name as string | undefined) ?? ctx.jobId}.${format}`,
+		);
+		if (existsSync(file))
+			throw new PathError(`Output file already exists: ${file}`);
+		const chunks = chunkText(args.text as string);
+		if (chunks.length > 200)
+			throw new InputError(
+				"Text too long: at most 200 chunks (about 60,000 characters).",
+			);
+		const parts = join(dir, `.${ctx.jobId}.parts`);
+		try {
+			const r = await speak(
+				{
+					...args,
+					output_dir: parts,
+					items: chunks.map((text, i) => ({
+						text,
+						file_name: `p${String(i).padStart(3, "0")}`,
+					})),
+				},
+				ctx,
+			);
+			const meta = JSON.parse(
+				(r.content[0] as { text: string }).text,
+			) as Record<string, unknown> & {
+				files: { path: string; duration_s: number }[];
+			};
+			const tmp = join(dir, `.${ctx.jobId}.tmp.${format}`);
+			await concatAudio(
+				meta.files.map((f) => f.path),
+				tmp,
+				0.25,
+			);
+			try {
+				await link(tmp, file); // never replaces an existing file
+			} finally {
+				await unlink(tmp).catch(() => {});
+			}
+			const { files, ...rest } = meta;
+			// Map chunk warnings back to the sentence they came from.
+			const warnings = files.flatMap((f, i) =>
+				(f as { warning?: string }).warning
+					? [
+							{
+								chunk: i + 1,
+								text: chunks[i].slice(0, 80),
+								warning: (f as { warning?: string }).warning,
+							},
+						]
+					: [],
+			);
+			const out = {
+				...rest,
+				path: file,
+				chunks: chunks.length,
+				...(warnings.length ? { warnings } : {}),
+				duration_s:
+					Math.round(files.reduce((a, f) => a + f.duration_s + 0.25, 0) * 10) /
+					10,
+			};
+			return {
+				content: [
+					{ type: "text" as const, text: JSON.stringify(out, null, 2) },
+				],
+			};
+		} finally {
+			await rm(parts, { recursive: true, force: true });
+		}
 	}
 
 	async function transcribe(args: Record<string, unknown>, ctx: CallContext) {
@@ -348,6 +518,28 @@ export function localAudioAdapter(
 				ttlMs: 7 * 24 * 3_600_000,
 			},
 			{
+				name: "tts_read",
+				description:
+					"Read a long text aloud into ONE audio file (mp3 or wav) in output_dir: the text is split into sentences, spoken with the same engine and voice options as tts_speak, and joined with short pauses.",
+				inputSchema: z.object({
+					text: z.string().min(1).max(60_000),
+					lang: z.string().min(2).max(5),
+					voice: z.string().optional(),
+					engine: z.enum(["qwen3", "higgs"]).optional(),
+					output_dir: z.string(),
+					file_name: z
+						.string()
+						.regex(/^[\w.-]+$/)
+						.optional(),
+					format: z.enum(["mp3", "wav"]).optional(),
+					speed: z.number().min(0.7).max(1.5).optional(),
+					temperature: z.number().min(0).max(2).optional(),
+					seed: z.number().int().optional(),
+				}),
+				pollIntervalMs: 5000,
+				ttlMs: 7 * 24 * 3_600_000,
+			},
+			{
 				name: "transcribe",
 				description:
 					"Local Whisper transcription with word timestamps (for checking narration or cutting video by text). Writes <name>.transcript.json to output_dir and returns the text.",
@@ -369,7 +561,7 @@ export function localAudioAdapter(
 		],
 
 		prepare(tool, args) {
-			if (tool === "tts_speak") {
+			if (tool === "tts_speak" || tool === "tts_read") {
 				const engine =
 					(args.engine as string | undefined) ??
 					(args.lang === "en" ? "qwen3" : "higgs");
@@ -393,7 +585,9 @@ export function localAudioAdapter(
 		},
 
 		async call(tool, args, ctx) {
-			return tool === "tts_speak" ? speak(args, ctx) : transcribe(args, ctx);
+			if (tool === "tts_speak") return speak(args, ctx);
+			if (tool === "tts_read") return read(args, ctx);
+			return transcribe(args, ctx);
 		},
 
 		async stop() {

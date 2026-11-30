@@ -63,22 +63,43 @@ def tts(req: dict) -> dict:
     if req.get("temperature") is not None:
         kwargs["temperature"] = req["temperature"]
 
-    out = []
-    for item in req["items"]:
-        started = time.time()
+    # Audio tokens per second, measured on 2026-11-30 (Qwen3 12 Hz codec ~12.5/s,
+    # Higgs TTS 3 ~29 frames/s); rounded up so the cap never cuts real speech.
+    rate_per_s = 13 if engine == "qwen3" else 30
+    cap_key = "max_tokens" if engine == "qwen3" else "max_new_frames"
+
+    def one(text: str) -> tuple[np.ndarray, int]:
         chunks, rate = [], None
-        for result in model.generate(text=item["text"], **kwargs):
+        for result in model.generate(text=text, **kwargs, **{cap_key: cap_tokens}):
             chunks.append(np.array(result.audio))
             rate = result.sample_rate
         if not chunks:
             raise RuntimeError("engine returned no audio")
-        audio = np.concatenate(chunks)
+        return np.concatenate(chunks), rate
+
+    out = []
+    for item in req["items"]:
+        started = time.time()
+        text = item["text"]
+        # A runaway generation keeps talking after the text: cap it at roughly
+        # twice normal speech (chars/6 s + 3 s), retry once if the cap was hit.
+        cap_s = len(text) / 6 + 3
+        cap_tokens = int(cap_s * rate_per_s) + 1
+        audio, rate = one(text)
+        warning = None
+        if len(audio) / rate >= cap_s * 0.95:
+            audio, rate = one(text)
+            if len(audio) / rate >= cap_s * 0.95:
+                warning = "hit the length cap twice: the speech may run on or be cut; check this item"
+        if len(audio) / rate < len(text) / 40:
+            warning = "suspiciously short for the text: words may be missing"
         audio_write(item["out_path"], audio, rate)
         out.append({
             "path": item["out_path"],
             "sample_rate": rate,
             "duration_s": round(len(audio) / rate, 3),
             "elapsed_s": round(time.time() - started, 2),
+            **({"warning": warning} if warning else {}),
         })
     return {"items": out}
 

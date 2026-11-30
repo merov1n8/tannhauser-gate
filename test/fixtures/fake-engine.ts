@@ -12,6 +12,25 @@ const port = Number(argv[argv.indexOf("--port") + 1]);
 const log = argv.find((a) => a.startsWith("--log="))?.slice(6);
 const token = process.env.KEYGATE_ENGINE_TOKEN;
 
+/** 0.2 s of 24 kHz mono 16-bit silence as a valid WAV file. */
+function wav(): Buffer {
+	const samples = 4800;
+	const b = Buffer.alloc(44 + samples * 2);
+	b.write("RIFF", 0);
+	b.writeUInt32LE(36 + samples * 2, 4);
+	b.write("WAVEfmt ", 8);
+	b.writeUInt32LE(16, 16);
+	b.writeUInt16LE(1, 20);
+	b.writeUInt16LE(1, 22);
+	b.writeUInt32LE(24000, 24);
+	b.writeUInt32LE(48000, 28);
+	b.writeUInt16LE(2, 32);
+	b.writeUInt16LE(16, 34);
+	b.write("data", 36);
+	b.writeUInt32LE(samples * 2, 40);
+	return b;
+}
+
 createServer(async (req, res) => {
 	if (req.headers.authorization !== `Bearer ${token}`)
 		return res.writeHead(401).end("{}");
@@ -24,7 +43,7 @@ createServer(async (req, res) => {
 	if (req.url === "/tts") {
 		if (r.items.some((i: { text: string }) => i.text === "CRASH"))
 			process.exit(3);
-		for (const it of r.items) writeFileSync(it.out_path, "RIFFfake");
+		for (const it of r.items) writeFileSync(it.out_path, wav());
 		return res.writeHead(200).end(
 			JSON.stringify({
 				items: r.items.map(() => ({

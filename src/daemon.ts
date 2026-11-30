@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { checkRequest, loadTokenHash } from "./auth.ts";
@@ -24,10 +25,12 @@ import type { Adapter } from "./providers/types.ts";
 import { youtubeAdapter } from "./providers/youtube.ts";
 import { SecretResolver } from "./secrets.ts";
 import { JobTaskStore, TasksExtension } from "./tasks.ts";
+import { startUi } from "./ui/server.ts";
 
 export interface Daemon {
 	http: Server;
 	port: number;
+	uiPort?: number;
 	engine: Engine;
 	close(): Promise<void>;
 }
@@ -134,11 +137,26 @@ export async function startDaemon(
 	port = (http.address() as AddressInfo).port;
 	log("info", `keygate listening on http://127.0.0.1:${port}/mcp`);
 
+	const ui = config.ui.enabled
+		? await startUi({
+				engine,
+				stateDir: config.stateDir,
+				port: config.ui.port,
+				allowedRoots: () => config.allowedRoots,
+				outputDir: () =>
+					config.ui.outputDir ??
+					join(config.allowedRoots[0] ?? config.stateDir, "keygate-ui"),
+			})
+		: undefined;
+
 	return {
 		http,
 		port,
+		uiPort: ui?.port,
 		engine,
 		async close() {
+			if (ui)
+				await new Promise<void>((resolve) => ui.server.close(() => resolve()));
 			await handler.close();
 			for (const adapter of adapters) await adapter.stop?.().catch(() => {});
 			await engine.close();

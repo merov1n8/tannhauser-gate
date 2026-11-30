@@ -32,6 +32,7 @@ const usage = `usage:
   keygate google auth                (one-time OAuth for AdMob and Google Ads reports; needs google_client_id/secret)
   keygate project set <name> [--ga4 <id>] [--gsc <sc-domain:..|https://../>] [--admob <pub-..>] [--ads <cid>] [--ads-login <cid>] [--note ".."]
   keygate project list | rm <name>
+  keygate ui                         (prints a one-time login link for the local web UI)
   keygate doctor                     (config, keys, providers, daemon, launchd)
   keygate install [--no-update]      (LaunchAgents for the daemon and the hourly updater)
   keygate uninstall
@@ -246,6 +247,17 @@ async function main(argv: string[]): Promise<void> {
 			);
 			return;
 		}
+	}
+	if (group === "ui") {
+		const { issueLogin } = await import("./ui/server.ts");
+		const token = issueLogin(config.stateDir);
+		console.log(
+			`Open within 10 minutes (one use): http://127.0.0.1:${config.ui.port}/login?t=${token}`,
+		);
+		console.log(
+			`From another machine: ssh -N -L ${config.ui.port}:127.0.0.1:${config.ui.port} <user>@<host>, then open the same link.`,
+		);
+		return;
 	}
 	if (group === "doctor") {
 		const checks = await doctor(config);
