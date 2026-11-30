@@ -49,6 +49,10 @@ Models download to `<stateDir>/models` on first use; one TTS model stays loaded.
 - Each generated piece is capped at roughly twice normal speech length; a piece
   that runs on is regenerated once, and anything still suspicious (too long or
   too short for its text) is reported as a `warning` in the result.
+- The text given to `tts_speak` and `tts_read` is never written to disk by the
+  gateway: the job database keeps only its length and a hash (`privateFields`);
+  rows from before this rule are scrubbed and the database vacuumed at start.
+  Only the audio file you asked for remains.
 - `transcribe`: Whisper large-v3-turbo with word timestamps, written to JSON.
   Leading silence is skipped before transcription; timestamps stay relative to
   the original file.

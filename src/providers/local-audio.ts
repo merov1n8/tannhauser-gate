@@ -395,7 +395,6 @@ export function localAudioAdapter(
 					? [
 							{
 								chunk: i + 1,
-								text: chunks[i].slice(0, 80),
 								warning: (f as { warning?: string }).warning,
 							},
 						]
@@ -516,6 +515,7 @@ export function localAudioAdapter(
 				}),
 				pollIntervalMs: 3000,
 				ttlMs: 7 * 24 * 3_600_000,
+				privateFields: ["items.text"],
 			},
 			{
 				name: "tts_read",
@@ -538,6 +538,7 @@ export function localAudioAdapter(
 				}),
 				pollIntervalMs: 5000,
 				ttlMs: 7 * 24 * 3_600_000,
+				privateFields: ["text"],
 			},
 			{
 				name: "transcribe",

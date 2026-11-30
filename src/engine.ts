@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { JobRow, JobStatus } from "./db.ts";
 import { GpuLock } from "./gpu.ts";
 import { log } from "./log.ts";
+import { scrubPrivate } from "./private.ts";
 import type { Adapter, CallContext, ToolDef } from "./providers/types.ts";
 import { redact } from "./redact.ts";
 
@@ -65,6 +66,41 @@ export class Engine {
 			for (const def of adapter.tools())
 				this.byTool.set(def.name, { adapter, def });
 		}
+		this.scrubStoredInputs();
+	}
+
+	/**
+	 * Applies privateFields to rows written before a field became private, then
+	 * vacuums so the old text does not linger in free database pages.
+	 */
+	private scrubStoredInputs(): void {
+		let changed = 0;
+		for (const { def } of this.byTool.values()) {
+			if (!def.privateFields?.length) continue;
+			const rows = this.db
+				.prepare("SELECT id, input_json FROM jobs WHERE tool = ?")
+				.all(def.name) as unknown as {
+				id: string;
+				input_json: string;
+			}[];
+			for (const row of rows) {
+				const clean = JSON.stringify(
+					scrubPrivate(JSON.parse(row.input_json), def.privateFields),
+				);
+				if (clean !== row.input_json) {
+					this.db
+						.prepare("UPDATE jobs SET input_json = ? WHERE id = ?")
+						.run(clean, row.id);
+					changed++;
+				}
+			}
+		}
+		if (changed > 0) {
+			this.db.exec(
+				"PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
+			);
+			log("info", `scrubbed private text from ${changed} stored job(s)`);
+		}
 	}
 
 	tools(): ToolDef[] {
@@ -92,7 +128,12 @@ export class Engine {
 			.run(
 				id,
 				tool,
-				JSON.stringify(redact(args, this.knownSecrets())),
+				JSON.stringify(
+					redact(
+						scrubPrivate(args, entry.def.privateFields ?? []),
+						this.knownSecrets(),
+					),
+				),
 				now,
 				now,
 			);

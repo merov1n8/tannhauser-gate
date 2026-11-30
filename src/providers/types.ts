@@ -30,6 +30,11 @@ export interface ToolDef {
 	promoteAfterMs?: number;
 	/** Overrides the adapter's usesGpu for this tool. */
 	usesGpu?: boolean;
+	/**
+	 * Input fields never written to the database (dot paths, arrays expanded,
+	 * e.g. "items.text"). Stored as length + hash; only memory holds the text.
+	 */
+	privateFields?: string[];
 }
 
 export interface Adapter {
