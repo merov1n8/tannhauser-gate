@@ -4,7 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { JobRow, JobStatus } from "./db.ts";
 import { GpuLock } from "./gpu.ts";
 import { log } from "./log.ts";
-import { scrubPrivate } from "./private.ts";
+import { marker, scrubPrivate } from "./private.ts";
 import type { Adapter, CallContext, ToolDef } from "./providers/types.ts";
 import { redact } from "./redact.ts";
 
@@ -38,6 +38,11 @@ const errorResult = (text: string): CallToolResult => ({
  */
 export class Engine {
 	private readonly running = new Map<string, Running>();
+	/** Full results of tools with private result blocks; never on disk. */
+	private readonly memoryResults = new Map<
+		string,
+		{ result: CallToolResult; exp: number }
+	>();
 	private closing = false;
 	private readonly gpu: GpuLock;
 	private readonly byTool = new Map<
@@ -76,6 +81,34 @@ export class Engine {
 	private scrubStoredInputs(): void {
 		let changed = 0;
 		for (const { def } of this.byTool.values()) {
+			if (def.privateResultBlocks?.length) {
+				const rows = this.db
+					.prepare(
+						"SELECT id, result_json FROM jobs WHERE tool = ? AND result_json IS NOT NULL",
+					)
+					.all(def.name) as unknown as {
+					id: string;
+					result_json: string;
+				}[];
+				for (const row of rows) {
+					const r = JSON.parse(row.result_json) as CallToolResult;
+					if (r.isError) continue;
+					const content = r.content.map((b, i) =>
+						def.privateResultBlocks?.includes(i) &&
+						b.type === "text" &&
+						!b.text.startsWith("[private: ")
+							? { type: "text" as const, text: marker(b.text) }
+							: b,
+					);
+					const clean = JSON.stringify({ ...r, content });
+					if (clean !== row.result_json) {
+						this.db
+							.prepare("UPDATE jobs SET result_json = ? WHERE id = ?")
+							.run(clean, row.id);
+						changed++;
+					}
+				}
+			}
 			if (!def.privateFields?.length) continue;
 			const rows = this.db
 				.prepare("SELECT id, input_json FROM jobs WHERE tool = ?")
@@ -186,6 +219,9 @@ export class Engine {
 	}
 
 	result(job: JobRow): CallToolResult | undefined {
+		const mem = this.memoryResults.get(job.id);
+		if (mem && mem.exp > Date.now()) return mem.result;
+		if (mem) this.memoryResults.delete(job.id);
 		return job.result_json
 			? (JSON.parse(job.result_json) as CallToolResult)
 			: undefined;
@@ -344,11 +380,35 @@ export class Engine {
 	): void {
 		if (this.closing && status !== "completed") return;
 		const clean = redact(result, this.knownSecrets());
+		const tool = (
+			this.db.prepare("SELECT tool FROM jobs WHERE id = ?").get(id) as
+				| { tool: string }
+				| undefined
+		)?.tool;
+		const def = tool ? this.byTool.get(tool)?.def : undefined;
+		const priv = status === "completed" ? (def?.privateResultBlocks ?? []) : [];
+		const stored = priv.length
+			? {
+					...clean,
+					content: clean.content.map((b, i) =>
+						priv.includes(i) && b.type === "text"
+							? { type: "text" as const, text: marker(b.text) }
+							: b,
+					),
+				}
+			: clean;
 		const changed = this.db
 			.prepare(
 				"UPDATE jobs SET status = ?, status_message = ?, result_json = ?, updated_at = ? WHERE id = ? AND status = 'working'",
 			)
-			.run(status, message, JSON.stringify(clean), Date.now(), id);
-		if (changed.changes > 0) log("info", `job ${id} ${status}`);
+			.run(status, message, JSON.stringify(stored), Date.now(), id);
+		if (changed.changes > 0) {
+			if (priv.length)
+				this.memoryResults.set(id, {
+					result: clean,
+					exp: Date.now() + (def?.ttlMs ?? 3_600_000),
+				});
+			log("info", `job ${id} ${status}`);
+		}
 	}
 }

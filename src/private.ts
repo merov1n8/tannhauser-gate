@@ -14,7 +14,7 @@ export function scrubPrivate(
 	return out;
 }
 
-const marker = (s: string) =>
+export const marker = (s: string) =>
 	`[private: ${s.length} chars, sha256 ${createHash("sha256").update(s).digest("hex").slice(0, 12)}]`;
 
 function scrubPath(v: unknown, parts: string[]): unknown {

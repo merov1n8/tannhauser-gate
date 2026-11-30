@@ -93,4 +93,37 @@ describe("private input fields", () => {
 		await daemon.close();
 		expect(dbBytes(cfg.stateDir)).not.toContain(OLD);
 	});
+
+	it("keeps a transcript out of the database but returns it while the daemon runs", async () => {
+		const cfg = testConfig(undefined, { promoteAfterMs: 10_000 });
+		const root = tmp("priv-root");
+		writeFileSync(join(root, "clip.wav"), "RIFF");
+		const adapter = () => audio(cfg.stateDir, root, join(tmp("l"), "x"));
+		h = await harness(cfg, [adapter()]);
+		const r = await h.client.callTool({
+			name: "transcribe",
+			arguments: { path: join(root, "clip.wav"), output_dir: root },
+		});
+		expect(textOf(r)).toBe("hello world"); // the fake engine's transcript
+		const [job] = h.daemon.engine.list();
+		const polled = await h.client.callTool({
+			name: "job_status",
+			arguments: { job_id: job.id },
+		});
+		expect(textOf(polled)).toBe("hello world");
+		expect(job.result_json).not.toContain("hello world");
+		expect(dbBytes(cfg.stateDir)).not.toContain("hello world");
+		await h.close();
+		h = undefined;
+		const daemon = await startDaemon(cfg, [adapter()]);
+		const after = daemon.engine.result(
+			daemon.engine.get(job.id) as NonNullable<
+				ReturnType<typeof daemon.engine.get>
+			>,
+		);
+		expect((after?.content[0] as { text: string }).text).toMatch(
+			/^\[private: 11 chars/,
+		);
+		await daemon.close();
+	});
 });

@@ -558,6 +558,8 @@ export function localAudioAdapter(
 				}),
 				pollIntervalMs: 3000,
 				ttlMs: 7 * 24 * 3_600_000,
+				// The transcript text (block 0) is kept in memory only; the JSON file is the durable copy.
+				privateResultBlocks: [0],
 			},
 		],
 

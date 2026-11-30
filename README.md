@@ -52,7 +52,10 @@ Models download to `<stateDir>/models` on first use; one TTS model stays loaded.
 - The text given to `tts_speak` and `tts_read` is never written to disk by the
   gateway: the job database keeps only its length and a hash (`privateFields`);
   rows from before this rule are scrubbed and the database vacuumed at start.
-  Only the audio file you asked for remains.
+  Only the audio file you asked for remains. Likewise the transcript text of
+  `transcribe` is kept in memory only (until the job's TTL, so polling still
+  returns it); the database keeps a marker, and the `.transcript.json` file you
+  asked for is the durable copy (`privateResultBlocks`).
 - `transcribe`: Whisper large-v3-turbo with word timestamps, written to JSON.
   Leading silence is skipped before transcription; timestamps stay relative to
   the original file.

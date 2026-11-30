@@ -35,6 +35,12 @@ export interface ToolDef {
 	 * e.g. "items.text"). Stored as length + hash; only memory holds the text.
 	 */
 	privateFields?: string[];
+	/**
+	 * Indexes of result content blocks that are never written to the database.
+	 * The full result stays in memory until its TTL, so job_status and tasks/get
+	 * still return it; after a restart only the length + hash marker remains.
+	 */
+	privateResultBlocks?: number[];
 }
 
 export interface Adapter {
