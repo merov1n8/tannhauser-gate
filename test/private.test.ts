@@ -121,7 +121,7 @@ describe("private input fields", () => {
 				ReturnType<typeof daemon.engine.get>
 			>,
 		);
-		expect((after?.content[0] as { text: string }).text).toMatch(
+		expect((after?.content[0] as { text: string } | undefined)?.text).toMatch(
 			/^\[private: 11 chars/,
 		);
 		await daemon.close();
