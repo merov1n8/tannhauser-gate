@@ -32,6 +32,17 @@
 			</div>
 			<button type="button" id="read-go" class="primary">Generate</button>
 			<div id="read-out" class="out"></div>
+			<div class="tags">
+				<h3>Vezérlőjelek (csak Higgs motorral)</h3>
+				<p class="hint">A jelet közvetlenül a szöveg elé írd, szóköz nélkül, pl. <code>&lt;|emotion:pride|&gt;Nem szoktam futni.</code></p>
+				<ul>
+					<li><b>Érzelem</b> (<code>&lt;|emotion:…|&gt;</code>): elation (öröm), amusement (derültség), enthusiasm (lelkesedés), determination (elszántság), pride (büszkeség), contentment (elégedettség), affection (gyengédség), relief (megkönnyebbülés), contemplation (töprengés), confusion (zavar), surprise (meglepetés), awe (ámulat), longing (vágyakozás), arousal (izgatottság), anger (düh), fear (félelem), disgust (undor), bitterness (keserűség), sadness (szomorúság), shame (szégyen), helplessness (tehetetlenség)</li>
+					<li><b>Stílus</b> (<code>&lt;|style:…|&gt;</code>): singing (éneklés), shouting (kiabálás), whispering (suttogás)</li>
+					<li><b>Tempó és hangmagasság</b> (<code>&lt;|prosody:…|&gt;</code>): speed_very_slow, speed_slow, speed_fast, speed_very_fast, pitch_low, pitch_high, expressive_high (élénkebb, kifejezőbb), expressive_low (visszafogottabb)</li>
+					<li><b>Szünet</b>: <code>&lt;|prosody:pause|&gt;</code>, <code>&lt;|prosody:long_pause|&gt;</code></li>
+					<li><b>Hanghatás</b> (<code>&lt;|sfx:…|&gt;</code>): laughter (nevetés), sigh (sóhaj), cough (köhögés), crying (sírás), screaming (sikoly), humming (dúdolás), sniff (szipogás), sneeze (tüsszentés), burping (böfögés). A leírás szerint a jel után írd ki hangutánzóval is, például <code>&lt;|sfx:laughter|&gt;Haha.</code></li>
+				</ul>
+			</div>
 		</section>
 
 		<section id="lab" class="tab">

@@ -239,3 +239,20 @@ summary {
 .part:empty {
 	display: none;
 }
+.tags {
+	margin-top: 28px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+	font-size: 0.9em;
+}
+.tags ul {
+	padding-left: 18px;
+	line-height: 1.5;
+}
+.tags li {
+	margin-bottom: 6px;
+}
+.tags code {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	white-space: nowrap;
+}
