@@ -403,3 +403,114 @@ setInterval(
 
 loadVoices().catch((e) => toast(e.message));
 loadProjects().catch((e) => toast(e.message));
+
+// Higgs inline control tags: click inserts the tag at the cursor in the text box.
+const TAG_GROUPS = [
+	[
+		"Érzelem",
+		"emotion",
+		[
+			["elation", "öröm"],
+			["amusement", "derültség"],
+			["enthusiasm", "lelkesedés"],
+			["determination", "elszántság"],
+			["pride", "büszkeség"],
+			["contentment", "elégedettség"],
+			["affection", "gyengédség"],
+			["relief", "megkönnyebbülés"],
+			["contemplation", "töprengés"],
+			["confusion", "zavar"],
+			["surprise", "meglepetés"],
+			["awe", "ámulat"],
+			["longing", "vágyakozás"],
+			["arousal", "izgatottság"],
+			["anger", "düh"],
+			["fear", "félelem"],
+			["disgust", "undor"],
+			["bitterness", "keserűség"],
+			["sadness", "szomorúság"],
+			["shame", "szégyen"],
+			["helplessness", "tehetetlenség"],
+		],
+	],
+	[
+		"Stílus",
+		"style",
+		[
+			["singing", "éneklés"],
+			["shouting", "kiabálás"],
+			["whispering", "suttogás"],
+		],
+	],
+	[
+		"Tempó és hangmagasság",
+		"prosody",
+		[
+			["speed_very_slow", "nagyon lassú"],
+			["speed_slow", "lassú"],
+			["speed_fast", "gyors"],
+			["speed_very_fast", "nagyon gyors"],
+			["pitch_low", "mély"],
+			["pitch_high", "magas"],
+			["expressive_high", "élénkebb, kifejezőbb"],
+			["expressive_low", "visszafogottabb"],
+		],
+	],
+	[
+		"Szünet",
+		"prosody",
+		[
+			["pause", "szünet"],
+			["long_pause", "hosszú szünet"],
+		],
+	],
+	[
+		"Hanghatás",
+		"sfx",
+		[
+			["laughter", "nevetés"],
+			["sigh", "sóhaj"],
+			["cough", "köhögés"],
+			["crying", "sírás"],
+			["screaming", "sikoly"],
+			["humming", "dúdolás"],
+			["sniff", "szipogás"],
+			["sneeze", "tüsszentés"],
+			["burping", "böfögés"],
+		],
+	],
+];
+
+function insertTag(tag) {
+	const t = $("read-text");
+	const start = t.selectionStart ?? t.value.length;
+	const end = t.selectionEnd ?? start;
+	t.setRangeText(tag, start, end, "end");
+	t.focus();
+}
+
+for (const [title, kind, tags] of TAG_GROUPS) {
+	$("tag-groups").append(
+		el("h4", {}, title),
+		el(
+			"div",
+			{ class: "chips" },
+			...tags.map(([name, hu]) => {
+				const tag = `<|${kind}:${name}|>`;
+				return el(
+					"button",
+					{ type: "button", title: tag, onclick: () => insertTag(tag) },
+					name,
+					el("span", {}, hu),
+				);
+			}),
+		),
+	);
+}
+$("tag-groups").append(
+	el(
+		"p",
+		{ class: "note" },
+		"Hanghatás után írd ki hangutánzóval is, pl. <|sfx:laughter|>Haha.",
+	),
+);
