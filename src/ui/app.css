@@ -244,17 +244,29 @@ summary {
 	gap: 16px;
 	align-items: stretch;
 }
+/* Fixed height on desktop: the tag list scrolls inside, the page does not. */
+.editor {
+	height: 300px;
+}
 .editor textarea {
 	height: 100%;
-	min-height: 260px;
+}
+.editor .tags {
+	font-size: 13px;
+	overflow-y: auto;
+	padding-right: 6px;
 }
 @media (max-width: 800px) {
 	.editor {
 		grid-template-columns: 1fr;
+		height: auto;
 	}
-}
-.tags {
-	font-size: 13px;
+	.editor textarea {
+		height: 260px;
+	}
+	.editor .tags {
+		overflow: visible;
+	}
 }
 .tags h3 {
 	margin: 0 0 4px;

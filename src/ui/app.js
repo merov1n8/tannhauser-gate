@@ -272,9 +272,14 @@ $("nv-add").addEventListener("click", async () => {
 });
 
 // Read aloud
+$("read-lang").addEventListener("change", () => {
+	if ($("read-lang").value !== "en") $("read-engine").value = "higgs";
+});
 $("read-voice").addEventListener("change", () => {
 	const v = voices.find((x) => x.name === $("read-voice").value);
 	if (v) $("read-lang").value = v.lang;
+	// Only Higgs speaks Hungarian (and understands the control tags).
+	if (v && v.lang !== "en") $("read-engine").value = "higgs";
 });
 
 $("read-go").addEventListener("click", () => {
