@@ -3,8 +3,10 @@
  * Listens on 127.0.0.1 only. Reach it from another machine over an SSH tunnel,
  * or over HTTPS through `tailscale serve` (ui.allowedHosts). Login is a
  * one-time link from `keygate ui`, exchanged for an HttpOnly SameSite=Strict
- * session cookie that survives restarts. Tailscale's identity header is not used:
- * any program on this machine can send it, or get it by calling its own address.
+ * session cookie that survives restarts. Listed Tailscale accounts get that
+ * cookie without a link from the listener in tailnet.ts. Tailscale's identity
+ * header is not used: any program on this machine can send it, or get it by
+ * calling its own address.
  * Every request checks Host; every state-changing request also requires an
  * Origin equal to the UI's own origin.
  * Work is started through the job engine, so limits, audit and the GPU lock apply.
@@ -37,6 +39,11 @@ import {
 	setProject,
 } from "../projects.ts";
 import { addVoice, listVoices, removeVoice, updateVoice } from "../voices.ts";
+import {
+	startTailnetLogin,
+	type TailnetDeps,
+	type TailnetLogin,
+} from "./tailnet.ts";
 
 const LOGIN_FILE = "ui-login.json";
 const SESSIONS_FILE = "ui-sessions.json";
@@ -146,6 +153,11 @@ export interface UiOptions {
 	allowedHosts?: string[];
 	/** Session lifetime in days (sliding). */
 	sessionDays?: number;
+	/** Tailscale accounts whose devices log in without a link (first allowedHosts name). */
+	tailscaleLogins?: string[];
+	/** Port of that login on the Tailscale addresses. */
+	loginPort?: number;
+	tailnet?: TailnetDeps;
 	allowedRoots: () => string[];
 	/** Where UI-started audio goes; must sit under an allowed root. */
 	outputDir: () => string;
@@ -153,11 +165,12 @@ export interface UiOptions {
 
 export async function startUi(
 	o: UiOptions,
-): Promise<{ server: Server; port: number }> {
+): Promise<{ server: Server; port: number; login?: TailnetLogin }> {
 	const sessions = new SessionStore(o.stateDir, o.sessionDays ?? 1);
 	const proxied = new Set(o.allowedHosts ?? []);
 	const dir = import.meta.dirname;
 	let port = o.port;
+	let login: TailnetLogin | undefined;
 
 	const json = (res: ServerResponse, status: number, body: unknown) => {
 		res
@@ -408,11 +421,22 @@ export async function startUi(
 					.end();
 			}
 			if (!session(req)) {
+				const auto = local ? undefined : login?.url();
+				if (
+					auto &&
+					req.method === "GET" &&
+					url.pathname === "/" &&
+					!url.searchParams.has("in")
+				)
+					return res.writeHead(303, { location: auto }).end();
 				return res
 					.writeHead(401, { "content-type": "text/plain" })
 					.end("Not logged in. Run `keygate ui` and open the printed link.");
 			}
 			if (url.pathname.startsWith("/api/")) return await api(req, res, url);
+			// Back from the tailnet login: drop the mark, so a bookmark keeps working.
+			if (url.pathname === "/" && url.searchParams.has("in"))
+				return res.writeHead(303, { location: "/" }).end();
 			const file = STATIC[url.pathname];
 			if (!file || req.method !== "GET") return res.writeHead(404).end();
 			res.writeHead(200, {
@@ -436,5 +460,17 @@ export async function startUi(
 		"info",
 		`keygate ui on http://127.0.0.1:${port}/ (login link: keygate ui)`,
 	);
-	return { server, port };
+	const [name] = o.allowedHosts ?? [];
+	if (name && o.tailscaleLogins?.length) {
+		login = startTailnetLogin(
+			{
+				host: name,
+				port: o.loginPort ?? o.port + 1,
+				logins: o.tailscaleLogins,
+				newSession: () => cookie(sessions.create(), true),
+			},
+			o.tailnet,
+		);
+	}
+	return { server, port, login };
 }

@@ -283,6 +283,18 @@ export async function doctor(config: Config): Promise<Check[]> {
 				"tailscale serve",
 				`serving ${target} on ${config.ui.allowedHosts.join(", ")}`,
 			);
+		if (config.ui.tailscaleLogins?.length) {
+			const at = `${config.ui.allowedHosts[0]}:${config.ui.loginPort ?? config.ui.port + 1}`;
+			// This machine is always refused, so 403 means the listener works.
+			const r = await reachable(`https://${at}/`);
+			add(
+				r === 403 ? "ok" : "warn",
+				"tailscale login",
+				r === 403
+					? `listening; no link needed for ${config.ui.tailscaleLogins.join(", ")}`
+					: `${at} not answering (${r}); login links still work`,
+			);
+		}
 	}
 
 	// Service

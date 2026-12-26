@@ -134,15 +134,19 @@ Over Tailscale (only your own devices, no tunnel): on the gateway machine run
 {
 	"ui": {
 		"allowedHosts": ["mini.tail1234.ts.net"],
+		"tailscaleLogins": ["you@github"],
 		"sessionDays": 30
 	}
 }
 ```
 
 `allowedHosts` accepts that name (HTTPS only; cookies get `Secure`).
-Each device logs in once with a link from `keygate ui`. Tailscale's identity
-header is not accepted as a login: any program on the gateway machine can send
-it, or get it by calling the machine's own Tailscale address. Restrict
+Devices of the accounts in `tailscaleLogins` need no login link: the page sends
+them to port 7413 (`loginPort`), where keygate listens on the machine's Tailscale
+addresses, asks Tailscale whose device is connecting, and sets the session
+cookie. The gateway machine itself and tagged devices are refused there and use a
+link from `keygate ui`. The `Tailscale-User-Login` header is never trusted, since
+any program on the gateway machine can send it. Restrict
 the machine to your own account with a Tailscale grant. Sessions are stored
 hashed and survive restarts (`sessionDays`, sliding).
 

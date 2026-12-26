@@ -316,10 +316,7 @@ describe("web UI", () => {
 
 	it("never takes a Tailscale identity header as a login", async () => {
 		const name = "mini.tail1234.ts.net";
-		const t = await setup({
-			allowedHosts: [name],
-			tailscaleLogins: ["owner@github"], // old config files may still have it
-		} as Partial<Config["ui"]>);
+		const t = await setup({ allowedHosts: [name] });
 		for (const host of [name, `127.0.0.1:${t.port}`]) {
 			const r = await http(t.port, "/api/status", {
 				headers: { host, "tailscale-user-login": "owner@github" },

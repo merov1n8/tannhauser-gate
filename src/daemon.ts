@@ -160,6 +160,8 @@ export async function startDaemon(
 				allowedRoots: () => config.allowedRoots,
 				allowedHosts: config.ui.allowedHosts,
 				sessionDays: config.ui.sessionDays,
+				tailscaleLogins: config.ui.tailscaleLogins,
+				loginPort: config.ui.loginPort,
 				outputDir: () =>
 					config.ui.outputDir ??
 					join(config.allowedRoots[0] ?? config.stateDir, "keygate-ui"),
@@ -173,6 +175,7 @@ export async function startDaemon(
 		engine,
 		async close() {
 			// Open keep-alive connections (e.g. a browser tab) must not hold the shutdown.
+			ui?.login?.close();
 			ui?.server.closeAllConnections();
 			if (ui)
 				await new Promise<void>((resolve) => ui.server.close(() => resolve()));
