@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PathError, resolveAllowed } from "../src/paths.ts";
 import { setSecret } from "../src/secrets.ts";
@@ -157,6 +157,24 @@ describe("allowed roots", () => {
 		expect(() =>
 			resolveAllowed(join(root, "link", "file.wav"), [root]),
 		).toThrow(PathError);
+	});
+
+	it("refuses .. behind a missing directory, broken symlinks and relative paths", () => {
+		const root = tmp("root");
+		const outside = tmp("outside");
+		expect(() =>
+			resolveAllowed(`${root}/missing/../../${basename(outside)}/x`, [root]),
+		).toThrow(PathError);
+		symlinkSync(join(outside, "new"), join(root, "dangling"));
+		expect(() => resolveAllowed(join(root, "dangling"), [root])).toThrow(
+			PathError,
+		);
+		expect(() => resolveAllowed(join(root, "dangling", "x"), [root])).toThrow(
+			PathError,
+		);
+		expect(() => resolveAllowed("out", [root])).toThrow(PathError);
+		// Harmless .. inside the root still works, and comes back collapsed.
+		expect(resolveAllowed(`${root}/a/../b`, [root])).toBe(join(root, "b"));
 	});
 
 	it("refuses a path on an unmounted external volume instead of creating it on the internal disk", () => {

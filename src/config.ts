@@ -27,7 +27,6 @@ export interface Config {
 	 * Local web UI on 127.0.0.1; outputDir defaults to <first allowed root>/keygate-ui.
 	 * allowedHosts: names served over HTTPS by `tailscale serve` (e.g. "mini.tail1234.ts.net").
 	 * sessionDays: how long a login lasts (sliding, survives restarts).
-	 * tailscaleLogins: Tailscale accounts let in by tailscale serve's identity header (allowedHosts only).
 	 */
 	ui: {
 		enabled: boolean;
@@ -35,7 +34,6 @@ export interface Config {
 		outputDir?: string;
 		allowedHosts?: string[];
 		sessionDays?: number;
-		tailscaleLogins?: string[];
 	};
 	providers: {
 		ollama: { enabled: boolean; url: string; defaultModel: string };

@@ -3,8 +3,8 @@
  * Listens on 127.0.0.1 only. Reach it from another machine over an SSH tunnel,
  * or over HTTPS through `tailscale serve` (ui.allowedHosts). Login is a
  * one-time link from `keygate ui`, exchanged for an HttpOnly SameSite=Strict
- * session cookie that survives restarts; through tailscale serve, listed
- * Tailscale logins (ui.tailscaleLogins) are let in by the identity header.
+ * session cookie that survives restarts. Tailscale's identity header is not used:
+ * any program on this machine can send it, or get it by calling its own address.
  * Every request checks Host; every state-changing request also requires an
  * Origin equal to the UI's own origin.
  * Work is started through the job engine, so limits, audit and the GPU lock apply.
@@ -70,7 +70,12 @@ export function issueLogin(stateDir: string): string {
 	return token;
 }
 
-/** Consumes the one-time token: valid once, until it expires. */
+const sameHash = (a: string, b: string) => {
+	const [x, y] = [Buffer.from(a), Buffer.from(b)];
+	return x.length === y.length && timingSafeEqual(x, y);
+};
+
+/** Consumes the one-time token: valid once, until it expires. A wrong guess leaves it alone. */
 function redeemLogin(stateDir: string, token: string): boolean {
 	const f = join(stateDir, LOGIN_FILE);
 	if (!existsSync(f)) return false;
@@ -78,10 +83,10 @@ function redeemLogin(stateDir: string, token: string): boolean {
 		hash: string;
 		exp: number;
 	};
-	unlinkSync(f);
-	const a = Buffer.from(sha(token));
-	const b = Buffer.from(hash);
-	return Date.now() < exp && a.length === b.length && timingSafeEqual(a, b);
+	const live = Date.now() < exp;
+	const match = sameHash(sha(token), hash);
+	if (match || !live) unlinkSync(f);
+	return match && live;
 }
 
 /**
@@ -133,18 +138,6 @@ class SessionStore {
 	}
 }
 
-/** Decodes an RFC 2047 Q-encoded word (=?UTF-8?q?...?=), as Tailscale uses for non-ASCII values. */
-function decodeQ(v: string): string {
-	const m = /^=\?utf-8\?q\?(.*)\?=$/i.exec(v.trim());
-	if (!m) return v.trim();
-	const bytes = m[1]
-		.replace(/_/g, " ")
-		.replace(/=([0-9A-F]{2})/gi, (_, h: string) =>
-			String.fromCharCode(Number.parseInt(h, 16)),
-		);
-	return Buffer.from(bytes, "latin1").toString("utf8");
-}
-
 export interface UiOptions {
 	engine: Engine;
 	stateDir: string;
@@ -153,8 +146,6 @@ export interface UiOptions {
 	allowedHosts?: string[];
 	/** Session lifetime in days (sliding). */
 	sessionDays?: number;
-	/** Tailscale logins (e.g. "you@github") allowed in without a login link, via a proxied host only. */
-	tailscaleLogins?: string[];
 	allowedRoots: () => string[];
 	/** Where UI-started audio goes; must sit under an allowed root. */
 	outputDir: () => string;
@@ -193,24 +184,6 @@ export async function startUi(
 		} catch (err) {
 			throw new InputError(err instanceof Error ? err.message : String(err));
 		}
-	};
-
-	const trustedLogins = new Set(
-		(o.tailscaleLogins ?? []).map((l) => l.toLowerCase()),
-	);
-
-	/**
-	 * Tailscale identity login. `tailscale serve` strips any client-sent
-	 * Tailscale-User-* headers and sets its own for tailnet users (not tagged
-	 * devices); this is only consulted for a proxied host, never for a direct
-	 * 127.0.0.1 request, and only for logins listed in ui.tailscaleLogins.
-	 */
-	const tailscaleUser = (req: IncomingMessage): string | undefined => {
-		if (!trustedLogins.size) return undefined;
-		const raw = req.headers["tailscale-user-login"];
-		if (typeof raw !== "string" || !raw) return undefined;
-		const login = decodeQ(raw).toLowerCase();
-		return trustedLogins.has(login) ? login : undefined;
 	};
 
 	const cookie = (id: string, secure: boolean) =>
@@ -314,10 +287,18 @@ export async function startUi(
 			const tool = String(b.tool);
 			if (!UI_TOOLS.has(tool))
 				throw new InputError("The UI can only run tts_speak and tts_read.");
-			const args = {
+			const def = o.engine.tool(tool);
+			if (!def) throw new InputError(`${tool} is not enabled.`);
+			// The same schema the MCP path enforces: file names, speed, lengths.
+			const checked = await def.inputSchema["~standard"].validate({
 				...(b.args as Record<string, unknown>),
 				output_dir: o.outputDir(),
-			};
+			});
+			if (checked.issues)
+				throw new InputError(
+					`Invalid arguments: ${checked.issues.map((i) => `${i.path?.join(".") ?? ""}: ${i.message}`).join("; ")}`,
+				);
+			const args = checked.value as Record<string, unknown>;
 			const job = o.engine.start(tool, args);
 			o.engine.audit(`ui:${tool}`, args, job.id, "started");
 			return json(res, 200, { job_id: job.id });
@@ -353,27 +334,38 @@ export async function startUi(
 				o.allowedRoots(),
 			);
 			const type = AUDIO[extname(path).toLowerCase()];
-			if (!type || !existsSync(path))
+			const info = statSync(path, { throwIfNoEntry: false });
+			if (!type || !info?.isFile())
 				return json(res, 404, { error: "Not an audio file." });
-			const size = statSync(path).size;
+			const { size } = info;
+			// A read error after the headers can only end this response.
+			const send = (range?: { start: number; end: number }) =>
+				createReadStream(path, range)
+					.on("error", (err) => res.destroy(err))
+					.pipe(res);
 			const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
 			if (range) {
 				const start = Number(range[1]);
 				const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+				if (start > end) {
+					return res
+						.writeHead(416, { "content-range": `bytes */${size}` })
+						.end();
+				}
 				res.writeHead(206, {
 					"content-type": type,
 					"content-range": `bytes ${start}-${end}/${size}`,
 					"content-length": end - start + 1,
 					"accept-ranges": "bytes",
 				});
-				return createReadStream(path, { start, end }).pipe(res);
+				return send({ start, end });
 			}
 			res.writeHead(200, {
 				"content-type": type,
 				"content-length": size,
 				"accept-ranges": "bytes",
 			});
-			return createReadStream(path).pipe(res);
+			return send();
 		}
 
 		json(res, 404, { error: "Not found." });
@@ -392,7 +384,9 @@ export async function startUi(
 		if (!local && !proxied.has(host))
 			return res.writeHead(403).end("Forbidden");
 		const origin = local ? `http://${host}` : `https://${host}`;
-		const url = new URL(req.url ?? "/", origin);
+		// A target such as "//" does not parse; unhandled, that would end the daemon.
+		const url = URL.parse(req.url ?? "/", origin);
+		if (!url) return res.writeHead(400).end("Bad request");
 		const writes = req.method !== "GET" && req.method !== "HEAD";
 		if (writes && req.headers.origin !== origin)
 			return res.writeHead(403).end("Forbidden");
@@ -413,7 +407,7 @@ export async function startUi(
 					})
 					.end();
 			}
-			if (!session(req) && !(!local && tailscaleUser(req))) {
+			if (!session(req)) {
 				return res
 					.writeHead(401, { "content-type": "text/plain" })
 					.end("Not logged in. Run `keygate ui` and open the printed link.");

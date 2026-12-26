@@ -283,13 +283,6 @@ export async function doctor(config: Config): Promise<Check[]> {
 				"tailscale serve",
 				`serving ${target} on ${config.ui.allowedHosts.join(", ")}`,
 			);
-		add(
-			config.ui.tailscaleLogins?.length ? "ok" : "warn",
-			"tailscale login",
-			config.ui.tailscaleLogins?.length
-				? `identity login for ${config.ui.tailscaleLogins.join(", ")}`
-				: "no ui.tailscaleLogins: login links only",
-		);
 	}
 
 	// Service

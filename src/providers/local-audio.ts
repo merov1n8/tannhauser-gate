@@ -40,6 +40,9 @@ const run = promisify(execFile);
 
 /** Changes tempo without changing pitch (ffmpeg atempo), in place. */
 async function retime(file: string, speed: number): Promise<void> {
+	// The value lands in an ffmpeg filter string: anything but a number could add filters.
+	if (typeof speed !== "number" || !Number.isFinite(speed))
+		throw new InputError("speed must be a number.");
 	const out = `${file}.atempo.wav`;
 	await run("ffmpeg", [
 		"-hide_banner",

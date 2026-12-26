@@ -254,6 +254,8 @@ async function main(argv: string[]): Promise<void> {
 		console.log(
 			`Open within 10 minutes (one use): http://127.0.0.1:${config.ui.port}/login?t=${token}`,
 		);
+		for (const name of config.ui.allowedHosts ?? [])
+			console.log(`Or over Tailscale: https://${name}/login?t=${token}`);
 		console.log(
 			`From another machine: ssh -N -L ${config.ui.port}:127.0.0.1:${config.ui.port} <user>@<host>, then open the same link.`,
 		);

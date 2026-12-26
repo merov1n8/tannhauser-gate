@@ -1,4 +1,4 @@
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -125,6 +125,32 @@ describe("web UI", () => {
 		expect((await t.authed("/")).headers["content-security-policy"]).toMatch(
 			/default-src 'self'/,
 		);
+	});
+
+	it("keeps a pending login link after a wrong guess, and uses it once", async () => {
+		const t = await setup();
+		const link = `/login?t=${issueLogin(t.stateDir)}`;
+		expect((await http(t.port, "/login?t=wrong")).status).toBe(401);
+		expect((await http(t.port, link)).status).toBe(303);
+		expect((await http(t.port, link)).status).toBe(401);
+	});
+
+	it("validates run arguments like the MCP path does", async () => {
+		const t = await setup();
+		const run = (tool: string, args: Record<string, unknown>) =>
+			t.authed("/api/run", { method: "POST", body: { tool, args } });
+		const text = { text: "Hi.", lang: "en" };
+		for (const bad of [
+			{ ...text, file_name: "/../../escape" },
+			{ ...text, format: "../x" },
+			{ ...text, speed: "1.1,anull" },
+			{ lang: "en" },
+		])
+			expect((await run("tts_read", bad)).status).toBe(400);
+		const items = [{ text: "Hi.", file_name: "/../../escape" }];
+		expect((await run("tts_speak", { lang: "en", items })).status).toBe(400);
+		expect(h?.daemon.engine.list()).toEqual([]); // refused before a job exists
+		expect((await run("tts_read", { ...text, speed: 1.1 })).status).toBe(200);
 	});
 
 	it("refuses foreign Host headers and cross-origin writes", async () => {
@@ -288,29 +314,31 @@ describe("web UI", () => {
 		).toBe(403);
 	});
 
-	it("lets listed Tailscale logins in through the proxied host only", async () => {
+	it("never takes a Tailscale identity header as a login", async () => {
 		const name = "mini.tail1234.ts.net";
 		const t = await setup({
 			allowedHosts: [name],
-			tailscaleLogins: ["Owner@GitHub"],
-		});
-		const as = (login: string, host = name) =>
-			http(t.port, "/api/status", {
-				headers: { host, "tailscale-user-login": login },
+			tailscaleLogins: ["owner@github"], // old config files may still have it
+		} as Partial<Config["ui"]>);
+		for (const host of [name, `127.0.0.1:${t.port}`]) {
+			const r = await http(t.port, "/api/status", {
+				headers: { host, "tailscale-user-login": "owner@github" },
 			});
-		expect((await as("owner@github")).status).toBe(200);
-		expect((await as("=?utf-8?q?owner@github?=")).status).toBe(200); // RFC 2047 form
-		expect((await as("someone@github")).status).toBe(401); // not on the list
-		expect((await as("owner@github", `127.0.0.1:${t.port}`)).status).toBe(401); // never trusted on a direct request
-		const write = await http(t.port, "/api/projects/p", {
-			method: "PUT",
-			body: { ga4: "123456789" },
-			headers: {
-				host: name,
-				"tailscale-user-login": "owner@github",
-				origin: "https://evil.example",
-			},
-		});
-		expect(write.status).toBe(403); // cross-origin writes stay blocked
+			expect(r.status).toBe(401);
+		}
+	});
+
+	it("survives malformed targets and unreadable audio requests", async () => {
+		const t = await setup();
+		expect((await http(t.port, "//")).status).toBe(400);
+		mkdirSync(join(t.root, "dir.wav"));
+		const audio = (name: string, headers = {}) =>
+			t.authed(`/api/audio?path=${encodeURIComponent(join(t.root, name))}`, {
+				headers,
+			});
+		expect((await audio("dir.wav")).status).toBe(404);
+		expect((await audio("ref.wav", { range: "bytes=99-" })).status).toBe(416);
+		const part = await audio("ref.wav", { range: "bytes=1-2" });
+		expect([part.status, part.body]).toEqual([206, "IF"]);
 	});
 });
