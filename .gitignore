@@ -1,5 +1,9 @@
 node_modules/
 *.log
 Plans/
+tannhauser-plans/
 engines/.venv/
 __pycache__/
+# Local video tools, not part of this repository
+src/providers/video-post.ts
+test/video-post.test.ts
